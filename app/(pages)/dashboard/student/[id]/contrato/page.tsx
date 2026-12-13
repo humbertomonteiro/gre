@@ -4,11 +4,18 @@ import { useParams, useRouter } from "next/navigation";
 import { useStudent } from "@/app/contexts/StudentsContext";
 import { useClasse } from "@/app/contexts/ClassesContext";
 import { ArrowLeft, Printer } from "lucide-react";
+import { ListSkeleton } from "@/app/components/feedback/Skeleton";
+import ErrorState from "@/app/components/feedback/ErrorState";
 
 export default function ContratoPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { students } = useStudent();
+  const {
+    students,
+    isLoading: studentsLoading,
+    loadError: studentsError,
+    refresh: refreshStudents,
+  } = useStudent();
   const { classes } = useClasse();
 
   const student = students.find((s) => s.id === id);
@@ -20,13 +27,34 @@ export default function ContratoPage() {
     year: "numeric",
   });
 
+  // Enquanto os alunos carregam, não afirmar que o aluno não existe.
+  if (studentsLoading) {
+    return (
+      <div className="p-8 max-w-3xl mx-auto">
+        <ListSkeleton />
+      </div>
+    );
+  }
+
+  if (studentsError) {
+    return (
+      <div className="p-8 max-w-3xl mx-auto">
+        <ErrorState
+          title="Não foi possível carregar o aluno"
+          message={studentsError}
+          onRetry={() => void refreshStudents()}
+        />
+      </div>
+    );
+  }
+
   if (!student) {
     return (
-      <div className="p-8 text-center text-slate-500">
+      <div className="p-8 text-center text-slate-600">
         <p>Aluno não encontrado.</p>
         <button
           onClick={() => router.back()}
-          className="mt-4 text-blue-600 hover:underline text-sm"
+          className="mt-4 inline-flex items-center min-h-11 px-3 text-blue-700 hover:underline text-sm"
         >
           Voltar
         </button>
@@ -49,16 +77,16 @@ export default function ContratoPage() {
       <div className="print:hidden flex items-center justify-between p-4 border-b border-slate-200 bg-white sticky top-0 z-10">
         <button
           onClick={() => router.back()}
-          className="flex items-center gap-2 text-slate-600 hover:text-slate-800 text-sm"
+          className="flex items-center gap-2 min-h-11 px-2 text-slate-600 hover:text-slate-800 text-sm"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           Voltar
         </button>
         <button
           onClick={() => window.print()}
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
+          className="flex items-center gap-2 min-h-11 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
         >
-          <Printer className="w-4 h-4" />
+          <Printer className="w-4 h-4" aria-hidden="true" />
           Imprimir / Salvar PDF
         </button>
       </div>

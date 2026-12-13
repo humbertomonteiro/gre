@@ -8,7 +8,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocs,
+  getDocsFromServer,
   query,
   setDoc,
   where,
@@ -46,7 +46,7 @@ export class FirebaseTransactionRepository implements TransactionRepository {
       collection(db, this.collection),
       where("userId", "==", userId)
     );
-    const docSnap = await getDocs(q);
+    const docSnap = await getDocsFromServer(q);
     return docSnap.docs.map((d) => toTransaction(d.data(), d.id));
   }
 

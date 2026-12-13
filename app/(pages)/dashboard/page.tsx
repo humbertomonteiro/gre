@@ -19,6 +19,11 @@ import { useUser } from "@/app/contexts/UserContext";
 import { useStudent } from "@/app/contexts/StudentsContext";
 import { useClasse } from "@/app/contexts/ClassesContext";
 import { useTransactions } from "@/app/contexts/TransactionContext";
+import {
+  ListSkeleton,
+  StatCardsSkeleton,
+} from "@/app/components/feedback/Skeleton";
+import ErrorState from "@/app/components/feedback/ErrorState";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -120,9 +125,34 @@ function StatCard({
 
 export default function DashboardPage() {
   const { user } = useUser();
-  const { students, upcomingBirthdays } = useStudent();
-  const { classes } = useClasse();
-  const { transactions } = useTransactions();
+  const {
+    students,
+    upcomingBirthdays,
+    isLoading: studentsLoading,
+    loadError: studentsError,
+    refresh: refreshStudents,
+  } = useStudent();
+  const {
+    classes,
+    isLoading: classesLoading,
+    loadError: classesError,
+    refresh: refreshClasses,
+  } = useClasse();
+  const {
+    transactions,
+    isLoading: transactionsLoading,
+    loadError: transactionsError,
+    reload: reloadTransactions,
+  } = useTransactions();
+
+  const isLoading = studentsLoading || classesLoading || transactionsLoading;
+  const loadError = studentsError || classesError || transactionsError;
+
+  const handleRetry = () => {
+    void refreshStudents();
+    void refreshClasses();
+    void reloadTransactions();
+  };
 
   const now = new Date();
   const today = now.getDate();
@@ -179,20 +209,40 @@ export default function DashboardPage() {
         </div>
         <Link
           href="/dashboard/student/new-student"
-          className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-medium self-start sm:self-auto"
+          className="flex items-center gap-2 min-h-11 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-medium self-start sm:self-auto"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-4 h-4" aria-hidden="true" />
           Novo Aluno
         </Link>
       </div>
 
+      {loadError && !isLoading ? (
+        <ErrorState
+          title="Não foi possível carregar o resumo"
+          message={loadError}
+          onRetry={handleRetry}
+        />
+      ) : isLoading ? (
+        <div className="space-y-8">
+          <StatCardsSkeleton />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5">
+              <ListSkeleton />
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-5">
+              <ListSkeleton />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
       {/* ── LGPD: consentimentos pendentes ── */}
       {consentimentosPendentes > 0 && (
         <Link
           href="/dashboard/privacidade"
           className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-2xl px-5 py-4 hover:bg-amber-100/70 transition-colors"
         >
-          <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
+          <ShieldAlert className="w-5 h-5 text-amber-700 shrink-0" />
           <p className="text-sm text-amber-800 flex-1">
             <span className="font-semibold">
               {consentimentosPendentes}{" "}
@@ -201,7 +251,7 @@ export default function DashboardPage() {
             </span>{" "}
             Registre a autorização do responsável na edição de cada aluno.
           </p>
-          <ArrowRight className="w-4 h-4 text-amber-600 shrink-0" />
+          <ArrowRight className="w-4 h-4 text-amber-700 shrink-0" />
         </Link>
       )}
 
@@ -259,7 +309,7 @@ export default function DashboardPage() {
               <p className="text-sm font-semibold text-slate-700">
                 Recebimentos do mês
               </p>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 {currency(recebidoMes)} de {currency(mensalidadeIdeal)} esperado
               </p>
             </div>
@@ -271,7 +321,17 @@ export default function DashboardPage() {
               %
             </span>
           </div>
-          <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+          <div
+            role="progressbar"
+            aria-label="Recebimentos do mês"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.min(
+              Math.round((recebidoMes / mensalidadeIdeal) * 100),
+              100
+            )}
+            className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden"
+          >
             <div
               className="h-full bg-gradient-to-r from-blue-500 to-green-500 rounded-full transition-all duration-700"
               style={{
@@ -283,7 +343,7 @@ export default function DashboardPage() {
             />
           </div>
           {aReceberMes > 0 && (
-            <p className="text-xs text-amber-600 mt-2 flex items-center gap-1">
+            <p className="text-xs text-amber-700 mt-2 flex items-center gap-1">
               <AlertCircle className="w-3.5 h-3.5" />
               {currency(aReceberMes)} ainda pendente este mês
             </p>
@@ -308,7 +368,7 @@ export default function DashboardPage() {
           </div>
 
           {pagamentosProximos.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-slate-400">
+            <div className="flex flex-col items-center justify-center py-8 text-slate-500">
               <CheckCircle className="w-8 h-8 mb-2 text-green-400" />
               <p className="text-sm">Nenhum pagamento nos próximos 7 dias</p>
             </div>
@@ -331,7 +391,7 @@ export default function DashboardPage() {
                         <p className="text-sm font-medium text-slate-800">
                           {s.name}
                         </p>
-                        <p className="text-xs text-slate-400">
+                        <p className="text-xs text-slate-500">
                           {daysLeft === 0
                             ? "Vence hoje"
                             : `${daysLeft} ${daysLeft === 1 ? "dia" : "dias"}`}
@@ -345,7 +405,7 @@ export default function DashboardPage() {
                       <span
                         className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${
                           daysLeft === 0
-                            ? "bg-red-100 text-red-600"
+                            ? "bg-red-100 text-red-700"
                             : "bg-amber-100 text-amber-700"
                         }`}
                       >
@@ -370,14 +430,14 @@ export default function DashboardPage() {
             </div>
             <Link
               href="/dashboard/student/birthdays"
-              className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+              className="inline-flex items-center min-h-11 text-xs text-blue-700 hover:text-blue-800 font-medium"
             >
               Ver todos
             </Link>
           </div>
 
           {upcomingBirthdays.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-slate-400">
+            <div className="flex flex-col items-center justify-center py-8 text-slate-500">
               <Cake className="w-8 h-8 mb-2 text-slate-300" />
               <p className="text-sm">Nenhum aniversário este mês</p>
             </div>
@@ -408,7 +468,7 @@ export default function DashboardPage() {
                         <p className="text-sm font-medium text-slate-800">
                           {b.name}
                         </p>
-                        <p className="text-xs text-slate-400">
+                        <p className="text-xs text-slate-500">
                           {b.ageTurning} anos
                         </p>
                       </div>
@@ -421,7 +481,7 @@ export default function DashboardPage() {
                         })}
                       </p>
                       {isToday && (
-                        <span className="text-xs bg-pink-100 text-pink-600 px-1.5 py-0.5 rounded-full font-medium">
+                        <span className="text-xs bg-pink-100 text-pink-700 px-1.5 py-0.5 rounded-full font-medium">
                           Hoje!
                         </span>
                       )}
@@ -450,13 +510,13 @@ export default function DashboardPage() {
             {
               href: "/dashboard/classes/new-class",
               label: "Nova Turma",
-              icon: <BookOpen className="w-5 h-5 text-green-600" />,
+              icon: <BookOpen className="w-5 h-5 text-green-700" />,
               bg: "bg-green-50 hover:bg-green-100",
             },
             {
               href: "/dashboard/finans",
               label: "Financeiro",
-              icon: <Wallet className="w-5 h-5 text-amber-600" />,
+              icon: <Wallet className="w-5 h-5 text-amber-700" />,
               bg: "bg-amber-50 hover:bg-amber-100",
             },
             {
@@ -491,7 +551,7 @@ export default function DashboardPage() {
             </h3>
             <Link
               href="/dashboard/finans"
-              className="text-xs text-blue-600 hover:text-blue-700 font-medium flex items-center gap-1"
+              className="inline-flex items-center min-h-11 text-xs text-blue-700 hover:text-blue-800 font-medium gap-1"
             >
               Ver todas <ArrowRight className="w-3 h-3" />
             </Link>
@@ -514,7 +574,7 @@ export default function DashboardPage() {
                     >
                       <Wallet
                         className={`w-4 h-4 ${
-                          isIncome ? "text-green-600" : "text-red-600"
+                          isIncome ? "text-green-700" : "text-red-700"
                         }`}
                       />
                     </div>
@@ -522,7 +582,7 @@ export default function DashboardPage() {
                       <p className="text-sm font-medium text-slate-800">
                         {t.description ?? (isIncome ? "Receita" : "Despesa")}
                       </p>
-                      <p className="text-xs text-slate-400">
+                      <p className="text-xs text-slate-500">
                         {d.toLocaleDateString("pt-BR")}
                       </p>
                     </div>
@@ -530,7 +590,7 @@ export default function DashboardPage() {
                   <div className="flex items-center gap-3">
                     <span
                       className={`text-sm font-semibold ${
-                        isIncome ? "text-green-600" : "text-red-600"
+                        isIncome ? "text-green-700" : "text-red-700"
                       }`}
                     >
                       {isIncome ? "+" : "-"} {currency(t.value)}
@@ -575,21 +635,23 @@ export default function DashboardPage() {
             <div className="flex gap-3 justify-center flex-wrap">
               <Link
                 href="/dashboard/classes/new-class"
-                className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-50 text-sm font-medium"
+                className="flex items-center gap-2 min-h-11 px-4 py-2.5 bg-white border border-slate-500 text-slate-700 rounded-xl hover:bg-slate-50 text-sm font-medium"
               >
                 <BookOpen className="w-4 h-4" />
                 Criar primeira turma
               </Link>
               <Link
                 href="/dashboard/student/new-student"
-                className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 text-sm font-medium"
+                className="flex items-center gap-2 min-h-11 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 text-sm font-medium"
               >
-                <Users className="w-4 h-4" />
+                <Users className="w-4 h-4" aria-hidden="true" />
                 Cadastrar primeiro aluno
               </Link>
             </div>
           </div>
         )}
+        </>
+      )}
     </div>
   );
 }

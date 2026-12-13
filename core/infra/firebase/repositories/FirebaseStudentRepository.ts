@@ -8,7 +8,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocs,
+  getDocsFromServer,
   query,
   setDoc,
   where,
@@ -45,7 +45,7 @@ export class FirebaseStudentRepository implements StudentRepository {
       collection(db, this.collection),
       where("userId", "==", userId)
     );
-    const docSnap = await getDocs(q);
+    const docSnap = await getDocsFromServer(q);
     return docSnap.docs.map((d) => toStudent(d.data(), d.id));
   }
 

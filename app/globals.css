@@ -24,3 +24,45 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Foco visível consistente para navegação por teclado (WCAG 2.4.7).
+   Anel blue-600: 5.17:1 sobre branco. Campos de formulário usam
+   anel próprio (focus:ring) e ficam fora desta regra. */
+a:focus-visible,
+button:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="menuitem"]:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+/* Placeholder legível (slate-500, 4.76:1) em vez do padrão claro. */
+::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+/* Entrada dos toasts: 200ms ease-out, sem movimento se o usuário
+   preferir redução de movimento. */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-toast-in {
+  animation: toast-in 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-toast-in {
+    animation: none;
+  }
+}

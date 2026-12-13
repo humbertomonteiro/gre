@@ -12,6 +12,7 @@ import { Student } from "@/core/domain/entities";
 import { makeGetTudentByUserIdUseCase } from "@/core/main/factories/student/makeGetStudentsByUserIdUseCase";
 import { useUser } from "./UserContext";
 import { StudentProps } from "@/core/types/entities";
+import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 
 export interface BirthdayInfo {
   id: string;
@@ -25,7 +26,9 @@ interface StudentsContextType {
   students: Student[];
   birthdays: BirthdayInfo[];
   upcomingBirthdays: BirthdayInfo[];
-  /** Mensagem do último erro ao carregar (null = sem erro). */
+  /** true enquanto a primeira carga (deste usuário) não terminou. */
+  isLoading: boolean;
+  /** Mensagem amigável do último erro ao carregar (null = sem erro). */
   loadError: string | null;
   refresh: () => Promise<void>;
   addStudent: (s: StudentProps) => void;
@@ -114,7 +117,10 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
       applyStudents([]);
     } else {
       setLoadError(
-        result.error?.message ?? "Não foi possível carregar os alunos."
+        friendlyErrorMessage(
+          result.error,
+          "Não foi possível carregar os alunos."
+        )
       );
     }
     setLoadedFor(userId);
@@ -136,7 +142,10 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
         applyStudents([]);
       } else {
         setLoadError(
-          result.error?.message ?? "Não foi possível carregar os alunos."
+          friendlyErrorMessage(
+            result.error,
+            "Não foi possível carregar os alunos."
+          )
         );
       }
       setLoadedFor(userId);
@@ -188,6 +197,7 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
     students: isCurrentUserLoaded ? students : [],
     birthdays: isCurrentUserLoaded ? birthdays : [],
     upcomingBirthdays: isCurrentUserLoaded ? upcomingBirthdays : [],
+    isLoading: userId !== null && !isCurrentUserLoaded,
     loadError: isCurrentUserLoaded ? loadError : null,
     refresh,
     addStudent,

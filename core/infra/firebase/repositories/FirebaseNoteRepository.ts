@@ -2,7 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDocs,
+  getDocsFromServer,
   orderBy,
   query,
   setDoc,
@@ -33,7 +33,7 @@ export class FirebaseNoteRepository {
       where("studentId", "==", studentId),
       orderBy("createdAt", "desc")
     );
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
 
     return snap.docs.map((d) => {
       const data = convertTimestampsToDates(d.data()) as NoteProps;

@@ -1,17 +1,29 @@
 // app/(pages)/classes/new-class/page.tsx
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Save, Clock, Users } from "lucide-react";
 import { useUser } from "@/app/contexts/UserContext";
 import { useClasse } from "@/app/contexts/ClassesContext";
 import { makeCreateClassUseCase } from "@/core/main/factories/class/makeCreateClassUseCase";
+import FormField, { inputWithIconClassName } from "@/app/components/ui/FormField";
+import SubmitButton from "@/app/components/ui/SubmitButton";
+import { useToast } from "@/app/components/feedback/Toast";
+import {
+  CLASS_FORM_ORDER,
+  FieldErrors,
+  focusFirstFieldError,
+  validateClassForm,
+} from "@/app/lib/fieldErrors";
+import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 
 export default function NewClassPage() {
   const router = useRouter();
+  const toast = useToast();
   const { user } = useUser();
   const { addClass } = useClasse();
+  const formRef = useRef<HTMLFormElement>(null);
 
   const [formData, setFormData] = useState({
     name: "",
@@ -19,20 +31,27 @@ export default function NewClassPage() {
     isActive: true,
   });
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
+
+    const errors = validateClassForm(formData);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstFieldError(errors, CLASS_FORM_ORDER, formRef.current ?? document);
+      return;
+    }
+
+    if (!user) {
+      toast.error("Sua sessão expirou. Faça login novamente.");
+      return;
+    }
+
     setIsLoading(true);
-    setError("");
 
     try {
-      if (!user) {
-        setError("Usuário não encontrado");
-        return;
-      }
-
-      // Criar nova turma
       const createClassUseCase = makeCreateClassUseCase();
       const result = await createClassUseCase.execute({
         id: crypto.randomUUID(),
@@ -43,18 +62,21 @@ export default function NewClassPage() {
       });
 
       if (result.error) {
-        setError(result.error.message);
+        toast.error(
+          friendlyErrorMessage(result.error, "Erro ao criar turma. Tente novamente.")
+        );
         return;
       }
 
       if (result.value) {
-        // Redirecionar para a página de turmas
         addClass(result.value.toDTO());
+        toast.success("Turma criada com sucesso.");
         router.push("/dashboard/classes");
       }
     } catch (err) {
-      setError("Erro ao criar turma. Tente novamente.");
-      console.error("Error creating class:", err);
+      toast.error(
+        friendlyErrorMessage(err, "Erro ao criar turma. Tente novamente.")
+      );
     } finally {
       setIsLoading(false);
     }
@@ -65,6 +87,12 @@ export default function NewClassPage() {
       ...prev,
       [field]: value,
     }));
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
   };
 
   return (
@@ -73,9 +101,10 @@ export default function NewClassPage() {
       <div className="flex items-center gap-4 mb-8">
         <button
           onClick={() => router.back()}
-          className="p-2 rounded-lg text-gray-700 hover:bg-slate-100 transition-colors"
+          aria-label="Voltar"
+          className="flex items-center justify-center min-w-11 min-h-11 rounded-lg text-gray-700 hover:bg-slate-100 transition-colors"
         >
-          <ArrowLeft className="w-5 h-5" />
+          <ArrowLeft className="w-5 h-5" aria-hidden="true" />
         </button>
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Nova Turma</h1>
@@ -86,7 +115,7 @@ export default function NewClassPage() {
       </div>
 
       <div className="max-w-2xl">
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-6">
           {/* Card do formulário */}
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
             <h2 className="text-lg font-semibold text-slate-800 mb-6">
@@ -95,85 +124,92 @@ export default function NewClassPage() {
 
             <div className="space-y-6">
               {/* Nome da turma */}
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
-                  Nome da Turma *
-                </label>
+              <FormField
+                name="name"
+                label="Nome da Turma"
+                required
+                error={fieldErrors.name}
+              >
                 <div className="relative">
-                  <Users className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
+                  <Users
+                    className="w-5 h-5 text-slate-500 absolute left-3 top-1/2 transform -translate-y-1/2"
+                    aria-hidden="true"
+                  />
                   <input
                     type="text"
                     value={formData.name}
                     onChange={(e) => handleChange("name", e.target.value)}
                     placeholder="Ex: Matemática Básica, Português Intermediário"
-                    className="w-full pl-10 pr-4 py-3 border text-gray-700 border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition"
-                    required
+                    className={inputWithIconClassName(Boolean(fieldErrors.name))}
                     disabled={isLoading}
                   />
                 </div>
-              </div>
+              </FormField>
 
               {/* Horário */}
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
-                  Horário da Aula *
-                </label>
+              <FormField
+                name="time"
+                label="Horário da Aula"
+                required
+                error={fieldErrors.time}
+                hint="Descreva o horário de forma clara para os alunos"
+              >
                 <div className="relative">
-                  <Clock className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
+                  <Clock
+                    className="w-5 h-5 text-slate-500 absolute left-3 top-1/2 transform -translate-y-1/2"
+                    aria-hidden="true"
+                  />
                   <input
                     type="text"
                     value={formData.time}
                     onChange={(e) => handleChange("time", e.target.value)}
                     placeholder="Ex: 14:00 - 15:30, Segunda e Quarta 09:00"
-                    className="w-full pl-10 pr-4 py-3 border text-gray-700 border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition"
-                    required
+                    className={inputWithIconClassName(Boolean(fieldErrors.time))}
                     disabled={isLoading}
                   />
                 </div>
-                <p className="text-sm text-slate-500 mt-2">
-                  Descreva o horário de forma clara para os alunos
-                </p>
-              </div>
+              </FormField>
 
               {/* Status */}
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
+              <fieldset>
+                <legend className="block text-sm font-medium text-slate-700 mb-2">
                   Status da Turma
-                </label>
+                </legend>
                 <div className="flex gap-4">
-                  <label className="flex items-center">
+                  <label
+                    htmlFor="class-status-active"
+                    className="flex items-center min-h-11 cursor-pointer"
+                  >
                     <input
+                      id="class-status-active"
                       type="radio"
                       name="status"
                       checked={formData.isActive}
                       onChange={() => handleChange("isActive", true)}
-                      className="w-4 h-4 text-blue-600 focus:ring-blue-400"
+                      className="w-5 h-5 text-blue-600 focus:ring-blue-600"
                       disabled={isLoading}
                     />
                     <span className="ml-2 text-slate-700">Ativa</span>
                   </label>
-                  <label className="flex items-center">
+                  <label
+                    htmlFor="class-status-inactive"
+                    className="flex items-center min-h-11 cursor-pointer"
+                  >
                     <input
+                      id="class-status-inactive"
                       type="radio"
                       name="status"
                       checked={!formData.isActive}
                       onChange={() => handleChange("isActive", false)}
-                      className="w-4 h-4 text-blue-600 focus:ring-blue-400"
+                      className="w-5 h-5 text-blue-600 focus:ring-blue-600"
                       disabled={isLoading}
                     />
                     <span className="ml-2 text-slate-700">Inativa</span>
                   </label>
                 </div>
-              </div>
+              </fieldset>
             </div>
           </div>
-
-          {/* Erro */}
-          {error && (
-            <div className="bg-red-50 border border-red-200 rounded-xl p-4">
-              <p className="text-red-700 text-sm">{error}</p>
-            </div>
-          )}
 
           {/* Ações */}
           <div className="flex gap-3 justify-end">
@@ -181,18 +217,19 @@ export default function NewClassPage() {
               type="button"
               onClick={() => router.back()}
               disabled={isLoading}
-              className="px-6 py-3 border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors disabled:opacity-50"
+              className="min-h-11 px-6 py-3 border border-slate-500 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors disabled:opacity-50"
             >
               Cancelar
             </button>
-            <button
+            <SubmitButton
               type="submit"
-              disabled={isLoading}
-              className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+              loading={isLoading}
+              loadingLabel="Criando..."
+              className="px-6 py-3"
             >
-              <Save className="w-4 h-4" />
-              {isLoading ? "Criando..." : "Criar Turma"}
-            </button>
+              <Save className="w-4 h-4" aria-hidden="true" />
+              Criar Turma
+            </SubmitButton>
           </div>
         </form>
       </div>

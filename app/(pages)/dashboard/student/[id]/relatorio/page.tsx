@@ -6,13 +6,20 @@ import { useStudent } from "@/app/contexts/StudentsContext";
 import { useClasse } from "@/app/contexts/ClassesContext";
 import { useNotes } from "@/app/contexts/NotesContext";
 import { ArrowLeft, Printer } from "lucide-react";
+import { ListSkeleton } from "@/app/components/feedback/Skeleton";
+import ErrorState from "@/app/components/feedback/ErrorState";
 
 export default function RelatorioPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { students } = useStudent();
+  const {
+    students,
+    isLoading: studentsLoading,
+    loadError: studentsError,
+    refresh: refreshStudents,
+  } = useStudent();
   const { classes } = useClasse();
-  const { notes, isLoading, loadNotes } = useNotes();
+  const { notes, isLoading, loadError: notesError, loadNotes } = useNotes();
 
   const student = students.find((s) => s.id === id);
   const studentClass = classes.find((c) => c.id === student?.classId);
@@ -27,13 +34,34 @@ export default function RelatorioPage() {
     year: "numeric",
   });
 
+  // Enquanto os alunos carregam, não afirmar que o aluno não existe.
+  if (studentsLoading) {
+    return (
+      <div className="p-8 max-w-3xl mx-auto">
+        <ListSkeleton />
+      </div>
+    );
+  }
+
+  if (studentsError) {
+    return (
+      <div className="p-8 max-w-3xl mx-auto">
+        <ErrorState
+          title="Não foi possível carregar o aluno"
+          message={studentsError}
+          onRetry={() => void refreshStudents()}
+        />
+      </div>
+    );
+  }
+
   if (!student) {
     return (
-      <div className="p-8 text-center text-slate-500">
+      <div className="p-8 text-center text-slate-600">
         <p>Aluno não encontrado.</p>
         <button
           onClick={() => router.back()}
-          className="mt-4 text-blue-600 hover:underline text-sm"
+          className="mt-4 inline-flex items-center min-h-11 px-3 text-blue-700 hover:underline text-sm"
         >
           Voltar
         </button>
@@ -74,16 +102,16 @@ export default function RelatorioPage() {
       <div className="print:hidden flex items-center justify-between p-4 border-b border-slate-200 bg-white sticky top-0 z-10">
         <button
           onClick={() => router.back()}
-          className="flex items-center gap-2 text-slate-600 hover:text-slate-800 text-sm"
+          className="flex items-center gap-2 min-h-11 px-2 text-slate-600 hover:text-slate-800 text-sm"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           Voltar
         </button>
         <button
           onClick={() => window.print()}
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
+          className="flex items-center gap-2 min-h-11 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
         >
-          <Printer className="w-4 h-4" />
+          <Printer className="w-4 h-4" aria-hidden="true" />
           Imprimir / Salvar PDF
         </button>
       </div>
@@ -193,9 +221,19 @@ export default function RelatorioPage() {
             </h2>
 
             {isLoading ? (
-              <p className="text-sm text-slate-400">Carregando anotações...</p>
+              <div className="print:hidden">
+                <ListSkeleton count={2} />
+              </div>
+            ) : notesError ? (
+              <div className="print:hidden">
+                <ErrorState
+                  title="Não foi possível carregar as anotações"
+                  message={notesError}
+                  onRetry={() => loadNotes(student.id)}
+                />
+              </div>
             ) : notes.length === 0 ? (
-              <p className="text-sm text-slate-400 italic">
+              <p className="text-sm text-slate-500 italic">
                 Nenhuma anotação registrada.
               </p>
             ) : (
@@ -205,7 +243,7 @@ export default function RelatorioPage() {
                     key={note.id}
                     className="border-l-2 border-blue-300 pl-4"
                   >
-                    <p className="text-xs text-slate-400 mb-1">
+                    <p className="text-xs text-slate-500 mb-1">
                       {new Date(note.createdAt).toLocaleDateString("pt-BR", {
                         day: "2-digit",
                         month: "long",
@@ -225,7 +263,7 @@ export default function RelatorioPage() {
 
           {/* Rodapé */}
           <div className="border-t border-slate-200 pt-6 text-center">
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-500">
               Documento gerado em {today} — Seu GRE
             </p>
           </div>

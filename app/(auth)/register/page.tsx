@@ -1,14 +1,20 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { makeCreateUserUseCase } from "../../../core/main/factories/auth/makeCreateUserUseCase";
 import { useRouter } from "next/navigation";
 import { useUser } from "@/app/contexts/UserContext";
-
-const inputClassName =
-  "w-full px-4 py-2 text-gray-700 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition";
-const labelClassName = "block text-sm font-medium text-gray-700 mb-1";
+import FormField, { inputClassName } from "@/app/components/ui/FormField";
+import SubmitButton from "@/app/components/ui/SubmitButton";
+import {
+  FieldErrors,
+  REGISTER_FORM_ORDER,
+  focusFirstFieldError,
+  registerFieldError,
+  validateRegisterForm,
+} from "@/app/lib/fieldErrors";
+import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 
 export default function Register() {
   const router = useRouter();
@@ -20,6 +26,8 @@ export default function Register() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const formRef = useRef<HTMLFormElement>(null);
 
   // Já autenticado: vai direto para o dashboard.
   useEffect(() => {
@@ -28,23 +36,55 @@ export default function Register() {
     }
   }, [sessionLoading, user, router]);
 
+  const clearFieldError = (field: string) =>
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+
+    const errors = validateRegisterForm({ name, email, password });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstFieldError(
+        errors,
+        REGISTER_FORM_ORDER,
+        formRef.current ?? document
+      );
+      return;
+    }
+
     setLoading(true);
     setError("");
 
     const createUser = makeCreateUserUseCase();
 
     const result = await createUser.execute({
-      name,
-      email,
+      name: name.trim(),
+      email: email.trim(),
       password,
     });
 
     setLoading(false);
 
     if (result.error) {
-      setError(result.error.message);
+      const message = friendlyErrorMessage(
+        result.error,
+        "Não foi possível criar a conta. Tente novamente."
+      );
+      const fieldError = registerFieldError(message);
+      if (fieldError) {
+        const next = { [fieldError.field]: fieldError.message };
+        setFieldErrors(next);
+        focusFirstFieldError(next, REGISTER_FORM_ORDER, formRef.current ?? document);
+      } else {
+        setError(message);
+      }
       return;
     }
 
@@ -59,97 +99,103 @@ export default function Register() {
           Criar Conta
         </h1>
 
-        <form onSubmit={handleSubmit} method="post" className="space-y-5">
-          <div>
-            <label htmlFor="register-name" className={labelClassName}>
-              Nome
-            </label>
+        <form
+          ref={formRef}
+          onSubmit={handleSubmit}
+          method="post"
+          noValidate
+          className="space-y-5"
+        >
+          <FormField name="name" label="Nome" required error={fieldErrors.name}>
             <input
-              id="register-name"
               name="name"
               autoComplete="name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                clearFieldError("name");
+              }}
               type="text"
-              className={inputClassName}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "register-error" : undefined}
+              className={inputClassName(Boolean(fieldErrors.name), "px-4 shadow-sm")}
               required
+              disabled={loading}
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="register-email" className={labelClassName}>
-              Email
-            </label>
+          <FormField name="email" label="E-mail" required error={fieldErrors.email}>
             <input
-              id="register-email"
               name="email"
               autoComplete="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                clearFieldError("email");
+              }}
               type="email"
-              className={inputClassName}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "register-error" : undefined}
+              className={inputClassName(Boolean(fieldErrors.email), "px-4 shadow-sm")}
               required
+              disabled={loading}
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="register-password" className={labelClassName}>
-              Senha
-            </label>
+          <FormField
+            name="password"
+            label="Senha"
+            required
+            hint="Pelo menos 6 caracteres."
+            error={fieldErrors.password}
+          >
             <input
-              id="register-password"
               name="password"
               autoComplete="new-password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                clearFieldError("password");
+              }}
               type="password"
-              className={inputClassName}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "register-error" : undefined}
+              className={inputClassName(Boolean(fieldErrors.password), "px-4 shadow-sm")}
               required
+              disabled={loading}
             />
-          </div>
+          </FormField>
 
           {error && (
             <p
               id="register-error"
               role="alert"
-              className="text-red-600 text-sm text-center bg-red-50 p-2 rounded-lg border border-red-200"
+              className="text-red-700 text-sm text-center bg-red-50 p-2 rounded-lg border border-red-200"
             >
               {error}
             </p>
           )}
 
-          <button
-            disabled={loading}
+          <SubmitButton
             type="submit"
-            className={`w-full py-2 rounded-lg text-white font-medium transition-all ${
-              loading
-                ? "bg-blue-400 cursor-not-allowed"
-                : "bg-blue-600 hover:bg-blue-700 shadow-lg hover:shadow-xl"
-            }`}
+            loading={loading}
+            loadingLabel="Cadastrando..."
+            className="w-full"
           >
-            {loading ? "Cadastrando..." : "Cadastrar"}
-          </button>
+            Cadastrar
+          </SubmitButton>
         </form>
 
         <p className="text-sm text-gray-600 text-center mt-4">
           Já tem conta?{" "}
           <Link
             href="/login"
-            className="text-blue-600 font-medium hover:underline"
+            className="inline-flex items-center min-h-11 text-blue-700 font-medium hover:underline"
           >
             Fazer Login
           </Link>
         </p>
 
-        <p className="text-xs text-gray-400 text-center mt-6">
+        <p className="text-xs text-slate-500 text-center mt-2">
           Ao criar a conta, você concorda com a{" "}
-          <Link href="/privacidade" className="hover:underline">
+          <Link
+            href="/privacidade"
+            className="inline-flex items-center min-h-11 px-1 hover:underline"
+          >
             Política de Privacidade
           </Link>
           .

@@ -1,16 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { X, Save, Edit, Clock, Users, Calendar } from "lucide-react";
 import { ClassEntity } from "@/core/domain/entities";
 import { ClassProps } from "@/core/types/entities";
 import { useStudent } from "@/app/contexts/StudentsContext";
+import Modal from "./ui/Modal";
+import FormField, { inputClassName } from "./ui/FormField";
+import SubmitButton from "./ui/SubmitButton";
+import {
+  CLASS_FORM_ORDER,
+  FieldErrors,
+  focusFirstFieldError,
+  validateClassForm,
+} from "@/app/lib/fieldErrors";
 
 interface ClassDetailsCardProps {
   classItem: ClassEntity;
   isOpen: boolean;
   onClose: () => void;
-  onSave: (updatedClass: ClassEntity) => void;
+  onSave: (updatedClass: ClassEntity) => Promise<{ error?: string }>;
   mode?: "view" | "edit";
 }
 
@@ -25,6 +34,9 @@ export default function ClassDetailsCard({
   const [isEditing, setIsEditing] = useState(mode === "edit");
   const [editedClass, setEditedClass] = useState<ClassProps>(classItem.toDTO());
   const [isLoading, setIsLoading] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [saveError, setSaveError] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
 
   // Reset do formulário quando a turma/modo muda (ajuste durante a
   // renderização, padrão recomendado pelo React em vez de useEffect).
@@ -35,6 +47,8 @@ export default function ClassDetailsCard({
     setPrevMode(mode);
     setEditedClass(classItem.toDTO());
     setIsEditing(mode === "edit");
+    setFieldErrors({});
+    setSaveError("");
   }
 
   if (!isOpen) return null;
@@ -42,19 +56,37 @@ export default function ClassDetailsCard({
   const classStudents =
     students?.filter((s) => s.classId === classItem.id) || [];
 
-  const handleSave = async () => {
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+
+    const errors = validateClassForm(editedClass);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstFieldError(errors, CLASS_FORM_ORDER, formRef.current ?? document);
+      return;
+    }
+
     setIsLoading(true);
+    setSaveError("");
     try {
       const result = ClassEntity.create(editedClass);
       if (!result.isSuccess || !result.value) {
-        console.error("Erro ao criar entidade:", result.error);
+        setSaveError(
+          result.error?.message ?? "Não foi possível salvar a turma."
+        );
         return;
       }
       const data = result.value.toDTO();
-      onSave(data as ClassEntity);
+      const { error } = await onSave(data as ClassEntity);
+      if (error) {
+        setSaveError(error);
+        return;
+      }
       setIsEditing(false);
-    } catch (error) {
-      console.error("Erro ao salvar turma:", error);
+      onClose();
+    } catch {
+      setSaveError("Não foi possível salvar a turma. Tente novamente.");
     } finally {
       setIsLoading(false);
     }
@@ -66,66 +98,85 @@ export default function ClassDetailsCard({
     } else {
       setEditedClass(classItem.toDTO());
       setIsEditing(false);
+      setFieldErrors({});
+      setSaveError("");
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-slate-200">
-          <div>
-            <h2 className="text-xl font-bold text-slate-800">
-              {isEditing ? "Editar Turma" : "Detalhes da Turma"}
-            </h2>
-            <p className="text-slate-600 text-sm mt-1">
-              {isEditing
-                ? "Modifique os dados da turma"
-                : "Informações completas da turma"}
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-slate-600" />
-          </button>
+    <Modal
+      titleId="class-details-title"
+      onClose={onClose}
+      panelClassName="max-w-2xl max-h-[90vh] overflow-hidden flex flex-col"
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between p-6 border-b border-slate-200">
+        <div>
+          <h2 id="class-details-title" className="text-xl font-bold text-slate-800">
+            {isEditing ? "Editar Turma" : "Detalhes da Turma"}
+          </h2>
+          <p className="text-slate-600 text-sm mt-1">
+            {isEditing
+              ? "Modifique os dados da turma"
+              : "Informações completas da turma"}
+          </p>
         </div>
+        <button
+          onClick={onClose}
+          aria-label="Fechar"
+          className="flex items-center justify-center min-w-11 min-h-11 hover:bg-slate-100 rounded-lg transition-colors"
+        >
+          <X className="w-5 h-5 text-slate-600" aria-hidden="true" />
+        </button>
+      </div>
 
-        {/* Content */}
-        <div className="p-6 overflow-y-auto max-h-[calc(90vh-140px)]">
-          {isEditing ? (
+      {isEditing ? (
+        <form
+          ref={formRef}
+          onSubmit={handleSave}
+          noValidate
+          className="flex flex-col flex-1 overflow-hidden"
+        >
+          {/* Content */}
+          <div className="p-6 overflow-y-auto flex-1">
             <div className="space-y-6">
-              {/* Edit Form */}
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
-                  Nome da Turma
-                </label>
+              <FormField
+                name="name"
+                label="Nome da Turma"
+                required
+                error={fieldErrors.name}
+              >
                 <input
                   type="text"
                   value={editedClass.name}
-                  onChange={(e) =>
-                    setEditedClass({ ...editedClass, name: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border text-gray-700 border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  onChange={(e) => {
+                    setEditedClass({ ...editedClass, name: e.target.value });
+                    setFieldErrors((prev) => ({ ...prev, name: "" }));
+                  }}
+                  className={inputClassName(Boolean(fieldErrors.name))}
                   placeholder="Digite o nome da turma"
+                  disabled={isLoading}
                 />
-              </div>
+              </FormField>
 
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
-                  Horário
-                </label>
+              <FormField
+                name="time"
+                label="Horário"
+                required
+                error={fieldErrors.time}
+              >
                 <input
                   type="text"
                   value={editedClass.time}
-                  onChange={(e) =>
-                    setEditedClass({ ...editedClass, time: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border text-gray-700 border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  onChange={(e) => {
+                    setEditedClass({ ...editedClass, time: e.target.value });
+                    setFieldErrors((prev) => ({ ...prev, time: "" }));
+                  }}
+                  className={inputClassName(Boolean(fieldErrors.time))}
                   placeholder="Ex: Segunda e Quarta, 14:00-16:00"
+                  disabled={isLoading}
                 />
-              </div>
+              </FormField>
 
               <div className="flex items-center gap-2">
                 <input
@@ -138,14 +189,48 @@ export default function ClassDetailsCard({
                       isActive: e.target.checked,
                     })
                   }
-                  className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-blue-500"
+                  disabled={isLoading}
+                  className="w-5 h-5 text-blue-600 border-slate-500 rounded focus:ring-blue-600"
                 />
-                <label htmlFor="isActive" className="text-sm text-slate-700">
+                <label
+                  htmlFor="isActive"
+                  className="text-sm text-slate-700 min-h-11 flex items-center cursor-pointer"
+                >
                   Turma ativa
                 </label>
               </div>
+
+              {saveError && (
+                <p
+                  role="alert"
+                  className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3"
+                >
+                  {saveError}
+                </p>
+              )}
             </div>
-          ) : (
+          </div>
+
+          {/* Footer */}
+          <div className="flex justify-end gap-3 p-6 border-t border-slate-200 bg-slate-50">
+            <button
+              type="button"
+              onClick={handleCancel}
+              disabled={isLoading}
+              className="min-h-11 px-4 py-2 text-slate-700 border border-slate-500 rounded-lg hover:bg-slate-100 transition-colors disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <SubmitButton type="submit" loading={isLoading}>
+              <Save className="w-4 h-4" aria-hidden="true" />
+              Salvar Alterações
+            </SubmitButton>
+          </div>
+        </form>
+      ) : (
+        <>
+          {/* Content */}
+          <div className="p-6 overflow-y-auto flex-1">
             <div className="space-y-6">
               {/* View Mode */}
               <div className="grid grid-cols-1 gap-6">
@@ -155,7 +240,7 @@ export default function ClassDetailsCard({
                   </h3>
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
-                      <Clock className="w-4 h-4 text-slate-500" />
+                      <Clock className="w-4 h-4 text-slate-500" aria-hidden="true" />
                       <div>
                         <p className="text-sm text-slate-600">Horário</p>
                         <p className="font-medium text-slate-800">
@@ -165,7 +250,7 @@ export default function ClassDetailsCard({
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <Users className="w-4 h-4 text-slate-500" />
+                      <Users className="w-4 h-4 text-slate-500" aria-hidden="true" />
                       <div>
                         <p className="text-sm text-slate-600">
                           Total de Alunos
@@ -178,14 +263,14 @@ export default function ClassDetailsCard({
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <Calendar className="w-4 h-4 text-slate-500" />
+                      <Calendar className="w-4 h-4 text-slate-500" aria-hidden="true" />
                       <div>
                         <p className="text-sm text-slate-600">Status</p>
                         <span
                           className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                             classItem.isActive
-                              ? "bg-green-100 text-green-800"
-                              : "bg-slate-100 text-slate-800"
+                              ? "bg-green-100 text-green-700"
+                              : "bg-slate-100 text-slate-600"
                           }`}
                         >
                           {classItem.isActive ? "Ativa" : "Inativa"}
@@ -220,48 +305,26 @@ export default function ClassDetailsCard({
                 </div>
               )}
             </div>
-          )}
-        </div>
+          </div>
 
-        {/* Footer */}
-        <div className="flex justify-end gap-3 p-6 border-t border-slate-200 bg-slate-50">
-          {isEditing ? (
-            <>
-              <button
-                onClick={handleCancel}
-                disabled={isLoading}
-                className="px-4 py-2 text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors disabled:opacity-50"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleSave}
-                disabled={isLoading || !editedClass.name.trim()}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Save className="w-4 h-4" />
-                {isLoading ? "Salvando..." : "Salvar Alterações"}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                onClick={onClose}
-                className="px-4 py-2 text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors"
-              >
-                Fechar
-              </button>
-              <button
-                onClick={() => setIsEditing(true)}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-              >
-                <Edit className="w-4 h-4" />
-                Editar Turma
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+          {/* Footer */}
+          <div className="flex justify-end gap-3 p-6 border-t border-slate-200 bg-slate-50">
+            <button
+              onClick={onClose}
+              className="min-h-11 px-4 py-2 text-slate-700 border border-slate-500 rounded-lg hover:bg-slate-100 transition-colors"
+            >
+              Fechar
+            </button>
+            <button
+              onClick={() => setIsEditing(true)}
+              className="flex items-center gap-2 min-h-11 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              <Edit className="w-4 h-4" aria-hidden="true" />
+              Editar Turma
+            </button>
+          </div>
+        </>
+      )}
+    </Modal>
   );
 }

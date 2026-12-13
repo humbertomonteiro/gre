@@ -1,10 +1,10 @@
 // app/(pages)/students/page.tsx
 "use client";
 
+import { useMemo, useState } from "react";
 import {
   Plus,
   Search,
-  Filter,
   Users,
   Calendar,
   School,
@@ -12,18 +12,51 @@ import {
 import { useStudent } from "@/app/contexts/StudentsContext";
 import Link from "next/link";
 import StudentCard from "@/app/components/StudentCard";
+import { CardGridSkeleton } from "@/app/components/feedback/Skeleton";
+import EmptyState from "@/app/components/feedback/EmptyState";
+import ErrorState from "@/app/components/feedback/ErrorState";
+
+type StatusFilter = "all" | "active" | "pending";
 
 export default function StudentsPage() {
-  const { students } = useStudent();
+  const { students, isLoading, loadError, refresh } = useStudent();
+  const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [retrying, setRetrying] = useState(false);
+
+  const isActive = (supportStartDate: Date | string) =>
+    new Date(supportStartDate) <= new Date();
+
+  const filteredStudents = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return students.filter((s) => {
+      const matchesSearch =
+        !term ||
+        s.name.toLowerCase().includes(term) ||
+        s.guardianName.toLowerCase().includes(term);
+      const matchesStatus =
+        statusFilter === "all" ||
+        (statusFilter === "active" && isActive(s.supportStartDate)) ||
+        (statusFilter === "pending" && !isActive(s.supportStartDate));
+      return matchesSearch && matchesStatus;
+    });
+  }, [students, searchTerm, statusFilter]);
 
   const stats = {
-    total: students?.length || 0,
-    active:
-      students?.filter((s) => new Date(s.supportStartDate) <= new Date())
-        .length || 0,
-    pending:
-      students?.filter((s) => new Date(s.supportStartDate) > new Date())
-        .length || 0,
+    total: students.length,
+    active: students.filter((s) => isActive(s.supportStartDate)).length,
+    pending: students.filter((s) => !isActive(s.supportStartDate)).length,
+  };
+
+  const hasFilters = searchTerm.trim() !== "" || statusFilter !== "all";
+
+  const handleRetry = async () => {
+    setRetrying(true);
+    try {
+      await refresh();
+    } finally {
+      setRetrying(false);
+    }
   };
 
   return (
@@ -36,19 +69,13 @@ export default function StudentsPage() {
             Gerencie todos os seus estudantes e informações
           </p>
         </div>
-        <div className="flex gap-3 mt-4 sm:mt-0">
-          <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">
-            <Filter className="w-4 h-4" />
-            <span>Filtrar</span>
-          </button>
-          <Link
-            href="/dashboard/student/new-student"
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Novo Estudante</span>
-          </Link>
-        </div>
+        <Link
+          href="/dashboard/student/new-student"
+          className="flex items-center gap-2 min-h-11 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors mt-4 sm:mt-0 self-start sm:self-auto"
+        >
+          <Plus className="w-4 h-4" aria-hidden="true" />
+          <span>Novo Estudante</span>
+        </Link>
       </div>
 
       {/* Stats */}
@@ -64,7 +91,7 @@ export default function StudentsPage() {
               </h3>
             </div>
             <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
-              <Users className="w-6 h-6 text-blue-600" />
+              <Users className="w-6 h-6 text-blue-600" aria-hidden="true" />
             </div>
           </div>
         </div>
@@ -78,7 +105,7 @@ export default function StudentsPage() {
               </h3>
             </div>
             <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
-              <Calendar className="w-6 h-6 text-green-600" />
+              <Calendar className="w-6 h-6 text-green-700" aria-hidden="true" />
             </div>
           </div>
         </div>
@@ -92,7 +119,7 @@ export default function StudentsPage() {
               </h3>
             </div>
             <div className="w-12 h-12 bg-yellow-100 rounded-xl flex items-center justify-center">
-              <School className="w-6 h-6 text-yellow-600" />
+              <School className="w-6 h-6 text-yellow-700" aria-hidden="true" />
             </div>
           </div>
         </div>
@@ -100,64 +127,100 @@ export default function StudentsPage() {
 
       {/* Search Bar */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-6">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <div className="flex-1 relative">
-            <Search className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
+            <label htmlFor="students-search" className="sr-only">
+              Buscar estudantes
+            </label>
+            <Search
+              className="w-5 h-5 text-slate-500 absolute left-3 top-1/2 transform -translate-y-1/2"
+              aria-hidden="true"
+            />
             <input
-              type="text"
+              id="students-search"
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Buscar estudantes..."
-              className="w-full pl-10 pr-4 py-2 text-gray-700 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition"
+              className="w-full min-h-11 pl-10 pr-4 py-2 text-gray-700 border border-slate-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 transition"
             />
           </div>
-          <select className="px-4 py-2 border text-gray-700 border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition">
-            <option value="all">Todos os estudantes</option>
-            <option value="active">Em atendimento</option>
-            <option value="pending">Pendentes</option>
-          </select>
+          <div>
+            <label htmlFor="students-status-filter" className="sr-only">
+              Filtrar por situação
+            </label>
+            <select
+              id="students-status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+              className="w-full sm:w-auto min-h-11 px-4 py-2 border text-gray-700 border-slate-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 transition"
+            >
+              <option value="all">Todos os estudantes</option>
+              <option value="active">Em atendimento</option>
+              <option value="pending">Pendentes</option>
+            </select>
+          </div>
         </div>
       </div>
 
-      {/* Students Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {students?.map((student, index) => (
-          <StudentCard key={index} student={student} />
-        ))}
+      {/* Conteúdo: carregando / erro / vazio / lista */}
+      {isLoading ? (
+        <CardGridSkeleton />
+      ) : loadError ? (
+        <ErrorState message={loadError} onRetry={handleRetry} retrying={retrying} />
+      ) : students.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="Nenhum estudante cadastrado"
+          description="Comece cadastrando seu primeiro estudante para acompanhar atendimentos e mensalidades."
+          action={{
+            label: "Cadastrar primeiro estudante",
+            href: "/dashboard/student/new-student",
+          }}
+        />
+      ) : filteredStudents.length === 0 ? (
+        <EmptyState
+          icon={Search}
+          title="Nenhum estudante encontrado"
+          description="Nenhum estudante corresponde à busca ou ao filtro selecionado. Tente ajustar os critérios."
+          action={{
+            label: "Limpar busca e filtros",
+            onClick: () => {
+              setSearchTerm("");
+              setStatusFilter("all");
+            },
+          }}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {filteredStudents.map((student) => (
+            <StudentCard key={student.id} student={student} />
+          ))}
 
-        {/* Card para novo estudante */}
-        <Link
-          href="/dashboard/student/new-student"
-          className="border-2 border-dashed border-slate-300 rounded-2xl p-6 hover:border-blue-400 hover:bg-blue-50 transition-all group flex flex-col items-center justify-center min-h-[200px] text-slate-500 hover:text-blue-600"
-        >
-          <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center mb-3 group-hover:bg-blue-200 transition-colors">
-            <Plus className="w-6 h-6" />
-          </div>
-          <span className="font-medium">Adicionar novo estudante</span>
-          <p className="text-sm text-center mt-2">
-            Cadastre um novo estudante no sistema
-          </p>
-        </Link>
-      </div>
-
-      {/* Empty State */}
-      {students?.length === 0 && (
-        <div className="text-center py-12">
-          <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <Users className="w-8 h-8 text-slate-400" />
-          </div>
-          <h3 className="text-lg font-medium text-slate-800 mb-2">
-            Nenhum estudante cadastrado
-          </h3>
-          <p className="text-slate-600 mb-6">
-            Comece cadastrando seu primeiro estudante.
-          </p>
+          {/* Card para novo estudante */}
           <Link
-            href="/dashboard/students/new-student"
-            className="inline-flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+            href="/dashboard/student/new-student"
+            className="border-2 border-dashed border-slate-300 rounded-2xl p-6 hover:border-blue-600 hover:bg-blue-50 transition-all group flex flex-col items-center justify-center min-h-[200px] text-slate-600 hover:text-blue-700"
           >
-            <Plus className="w-4 h-4" />
-            Cadastrar primeiro estudante
+            <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center mb-3 group-hover:bg-blue-200 transition-colors">
+              <Plus className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <span className="font-medium">Adicionar novo estudante</span>
+            <p className="text-sm text-center mt-2">
+              Cadastre um novo estudante no sistema
+            </p>
           </Link>
         </div>
+      )}
+
+      {hasFilters && !isLoading && !loadError && students.length > 0 && (
+        <p className="text-sm text-slate-500 mt-4" role="status">
+          {filteredStudents.length}{" "}
+          {filteredStudents.length === 1
+            ? "estudante encontrado"
+            : "estudantes encontrados"}{" "}
+          com os filtros atuais.
+        </p>
       )}
     </div>
   );

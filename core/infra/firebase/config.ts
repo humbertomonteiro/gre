@@ -16,6 +16,11 @@ const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
 
+// Leituras de lista usam getDocsFromServer nos repositórios: sem
+// isso, o SDK resolve do cache (vazio) quando a rede falha e a
+// falha apareceria como "lista vazia" em vez de erro com retry.
+// O app não usa persistência offline, então o cache não traz ganho.
+
 // Desenvolvimento/testes locais contra os emuladores do Firebase
 // (NEXT_PUBLIC_USE_FIREBASE_EMULATOR=1). Nunca ativo em produção.
 if (process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATOR === "1") {

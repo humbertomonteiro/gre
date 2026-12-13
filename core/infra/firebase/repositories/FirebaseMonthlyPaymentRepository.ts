@@ -2,7 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDocs,
+  getDocsFromServer,
   query,
   setDoc,
   updateDoc,
@@ -52,7 +52,7 @@ export class FirebaseMonthlyPaymentRepository
       where("month", "==", month),
       where("year", "==", year)
     );
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
     return snap.docs.map((d) => toMonthlyPayment(d.data(), d.id));
   }
 
@@ -63,7 +63,7 @@ export class FirebaseMonthlyPaymentRepository
       where("userId", "==", userId),
       where("status", "==", "overdue")
     );
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
     return snap.docs.map((d) => toMonthlyPayment(d.data(), d.id));
   }
 
@@ -77,7 +77,7 @@ export class FirebaseMonthlyPaymentRepository
       where("userId", "==", userId),
       where("studentId", "==", studentId)
     );
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
     return snap.docs.map((d) => toMonthlyPayment(d.data(), d.id));
   }
 
@@ -86,7 +86,7 @@ export class FirebaseMonthlyPaymentRepository
       collection(db, this.col),
       where("userId", "==", userId)
     );
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
     return snap.docs.map((d) => toMonthlyPayment(d.data(), d.id));
   }
 
