@@ -1,6 +1,6 @@
 import { RecalculateOverdueStatusUseCase } from "../../use-cases/monthlyPayment/RecalculateOverdueStatusUseCase";
 import { MonthlyPayment } from "../../entities";
-import { MonthlyPaymentProps } from "../../../types/entities";
+import { MonthlyPaymentProps, MonthlyPaymentRepository } from "../../../types/entities";
 
 function makePayment(overrides: Partial<MonthlyPaymentProps> = {}) {
   const props: MonthlyPaymentProps = {
@@ -20,7 +20,7 @@ function makePayment(overrides: Partial<MonthlyPaymentProps> = {}) {
   return result.value!;
 }
 
-const mockRepo = {
+const mockRepo: jest.Mocked<MonthlyPaymentRepository> = {
   save: jest.fn(),
   update: jest.fn(),
   findByUserAndMonth: jest.fn(),
@@ -38,7 +38,7 @@ describe("RecalculateOverdueStatusUseCase", () => {
     const payment = makePayment({ dueDay: 10 });
     const now = new Date(2026, 2, 15); // venceu dia 10/03, hoje é 15/03
 
-    const useCase = new RecalculateOverdueStatusUseCase(mockRepo as any);
+    const useCase = new RecalculateOverdueStatusUseCase(mockRepo);
     await useCase.execute([payment], now);
 
     expect(mockRepo.update).toHaveBeenCalledTimes(1);
@@ -53,7 +53,7 @@ describe("RecalculateOverdueStatusUseCase", () => {
     const venceHoje = makePayment({ id: "p2", dueDay: 15 });
     const now = new Date(2026, 2, 15);
 
-    const useCase = new RecalculateOverdueStatusUseCase(mockRepo as any);
+    const useCase = new RecalculateOverdueStatusUseCase(mockRepo);
     await useCase.execute([aindaNaoVenceu, venceHoje], now);
 
     expect(mockRepo.update).not.toHaveBeenCalled();
@@ -68,7 +68,7 @@ describe("RecalculateOverdueStatusUseCase", () => {
     });
     const now = new Date(2026, 2, 15);
 
-    const useCase = new RecalculateOverdueStatusUseCase(mockRepo as any);
+    const useCase = new RecalculateOverdueStatusUseCase(mockRepo);
     await useCase.execute([paid, overdue], now);
 
     expect(mockRepo.update).not.toHaveBeenCalled();

@@ -48,6 +48,26 @@ web do Firebase (`NEXT_PUBLIC_FIREBASE_API_KEY`, `..._AUTH_DOMAIN`,
 `..._APP_ID`, `..._MEASUREMENT_ID`) mais
 `NEXT_PUBLIC_USE_FIREBASE_EMULATOR` (só desenvolvimento local).
 
+Para o cron de lembretes (servidor), são necessárias ainda:
+`FIREBASE_ADMIN_PROJECT_ID`, `FIREBASE_ADMIN_CLIENT_EMAIL` e
+`FIREBASE_ADMIN_PRIVATE_KEY` (conta de serviço do Firebase Admin),
+`CRON_SECRET` (a Vercel o envia no header `Authorization` ao chamar o
+cron) e, opcionalmente, `WHATSAPP_PROVIDER` (vazio = provedor de
+console, sem envio real) e `WHATSAPP_DEBUG_LOG` (só depuração local).
+
+## Lembretes de pagamento (cron)
+
+Um robô diário (`app/api/cron/payment-reminders`, agendado em
+`vercel.json` para 12:00 UTC) garante o registro de mensalidade do mês
+para cada aluno, marca como atrasado quem passou do vencimento (com
+multa de R$ 20 por mês corrido em aberto) e envia lembretes de
+WhatsApp ao responsável: 2 dias antes, no dia do vencimento e
+diariamente enquanto atrasado (sem repetir no mesmo dia). A rota exige
+o header `Authorization: Bearer <CRON_SECRET>` e roda com o Firebase
+Admin SDK (somente servidor). Enquanto nenhum provedor real de
+WhatsApp estiver configurado, as mensagens apenas são registradas no
+log do servidor, com o telefone mascarado.
+
 ## Scripts
 
 | Script | O que faz |

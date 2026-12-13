@@ -1,5 +1,5 @@
 import { QueryDocumentSnapshot, Timestamp } from "firebase-admin/firestore";
-import { adminDb } from "../config";
+import { getAdminDb } from "../config";
 import { Student } from "@/core/domain/entities";
 import { AppError } from "@/core/errors";
 import { StudentRepository, UpdateStudentDTO } from "@/core/types/entities";
@@ -22,11 +22,11 @@ const COLLECTION = "students";
 /** Repositório server-side (Admin SDK) — usado apenas pelo cron. */
 export class AdminStudentRepository implements StudentRepository {
   async save(student: Student): Promise<void> {
-    await adminDb.collection(COLLECTION).doc(student.id).set(student.toDTO());
+    await getAdminDb().collection(COLLECTION).doc(student.id).set(student.toDTO());
   }
 
   async findById(id: string): Promise<Student> {
-    const snap = await adminDb.collection(COLLECTION).doc(id).get();
+    const snap = await getAdminDb().collection(COLLECTION).doc(id).get();
     if (!snap.exists) throw new AppError("Estudante não encontrado", 404);
 
     const data = convertToDate(snap.data());
@@ -36,7 +36,7 @@ export class AdminStudentRepository implements StudentRepository {
   }
 
   async findByUserId(userId: string): Promise<Student[]> {
-    const snap = await adminDb
+    const snap = await getAdminDb()
       .collection(COLLECTION)
       .where("userId", "==", userId)
       .get();
@@ -45,12 +45,12 @@ export class AdminStudentRepository implements StudentRepository {
 
   /** Todos os alunos de todos os usuários — necessário só para o cron varrer todo mundo. */
   async findAll(): Promise<Student[]> {
-    const snap = await adminDb.collection(COLLECTION).get();
+    const snap = await getAdminDb().collection(COLLECTION).get();
     return this.toEntities(snap.docs);
   }
 
   async update(id: string, updates: UpdateStudentDTO): Promise<void> {
-    const snap = await adminDb.collection(COLLECTION).doc(id).get();
+    const snap = await getAdminDb().collection(COLLECTION).doc(id).get();
     if (!snap.exists) throw new AppError("Estudante não encontrado", 404);
 
     const data = convertToDate(snap.data());
@@ -60,11 +60,11 @@ export class AdminStudentRepository implements StudentRepository {
     const updated = student.value!.update(updates);
     if (!updated.isSuccess) throw updated.error;
 
-    await adminDb.collection(COLLECTION).doc(id).update(updated.value!.toDTO());
+    await getAdminDb().collection(COLLECTION).doc(id).update(updated.value!.toDTO());
   }
 
   async delete(id: string): Promise<void> {
-    await adminDb
+    await getAdminDb()
       .collection(COLLECTION)
       .doc(id)
       .delete()

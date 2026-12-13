@@ -17,8 +17,11 @@ export const dynamic = "force-dynamic";
  * enquanto atrasado).
  */
 export async function GET(request: Request) {
+  // Fail-closed: sem CRON_SECRET configurado, a rota nunca executa
+  // (sem isso, "Bearer undefined" passaria na comparação).
+  const cronSecret = process.env.CRON_SECRET;
   const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
 

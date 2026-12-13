@@ -1,6 +1,7 @@
 import { SendPaymentRemindersUseCase } from "../../use-cases/monthlyPayment/SendPaymentRemindersUseCase";
 import { MonthlyPayment, Student } from "../../entities";
-import { GRADES } from "../../../types/entities";
+import { GRADES, MonthlyPaymentRepository } from "../../../types/entities";
+import { WhatsAppProvider } from "../../../application/providers/WhatsAppProvider";
 
 function makeStudent(id: string) {
   const result = Student.create({
@@ -39,7 +40,7 @@ function makeOverduePayment(overrides: Record<string, unknown> = {}) {
   return result.value!;
 }
 
-const mockRepo = {
+const mockRepo: jest.Mocked<MonthlyPaymentRepository> = {
   save: jest.fn(),
   update: jest.fn(),
   findByUserAndMonth: jest.fn(),
@@ -48,7 +49,9 @@ const mockRepo = {
   delete: jest.fn(),
 };
 
-const mockWhatsApp = { sendMessage: jest.fn() };
+const mockWhatsApp: jest.Mocked<WhatsAppProvider> = {
+  sendMessage: jest.fn(),
+};
 
 describe("SendPaymentRemindersUseCase", () => {
   beforeEach(() => {
@@ -61,7 +64,7 @@ describe("SendPaymentRemindersUseCase", () => {
     const student = makeStudent("s1");
     mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
 
-    const useCase = new SendPaymentRemindersUseCase(mockRepo as any, mockWhatsApp as any);
+    const useCase = new SendPaymentRemindersUseCase(mockRepo, mockWhatsApp);
     const result = await useCase.execute([payment], new Map([["s1", student]]), now);
 
     expect(result.isSuccess).toBe(true);
@@ -82,7 +85,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
     const student = makeStudent("s1");
 
-    const useCase = new SendPaymentRemindersUseCase(mockRepo as any, mockWhatsApp as any);
+    const useCase = new SendPaymentRemindersUseCase(mockRepo, mockWhatsApp);
     const result = await useCase.execute([payment], new Map([["s1", student]]), now);
 
     expect(result.isSuccess).toBe(true);
@@ -95,7 +98,7 @@ describe("SendPaymentRemindersUseCase", () => {
     const now = new Date(2026, 2, 15);
     const payment = makeOverduePayment();
 
-    const useCase = new SendPaymentRemindersUseCase(mockRepo as any, mockWhatsApp as any);
+    const useCase = new SendPaymentRemindersUseCase(mockRepo, mockWhatsApp);
     const result = await useCase.execute([payment], new Map(), now);
 
     expect(result.isSuccess).toBe(true);

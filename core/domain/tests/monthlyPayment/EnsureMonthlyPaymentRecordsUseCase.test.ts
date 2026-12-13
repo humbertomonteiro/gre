@@ -1,6 +1,6 @@
 import { EnsureMonthlyPaymentRecordsUseCase } from "../../use-cases/monthlyPayment/EnsureMonthlyPaymentRecordsUseCase";
 import { MonthlyPayment, Student } from "../../entities";
-import { GRADES } from "../../../types/entities";
+import { GRADES, MonthlyPaymentRepository } from "../../../types/entities";
 
 function makeStudent(id: string) {
   const result = Student.create({
@@ -21,7 +21,7 @@ function makeStudent(id: string) {
   return result.value!;
 }
 
-const mockRepo = {
+const mockRepo: jest.Mocked<MonthlyPaymentRepository> = {
   save: jest.fn(),
   update: jest.fn(),
   findByUserAndMonth: jest.fn(),
@@ -37,7 +37,7 @@ describe("EnsureMonthlyPaymentRecordsUseCase", () => {
 
   it("cria um registro pendente para cada aluno sem registro no mês", async () => {
     mockRepo.findByUserAndMonth.mockResolvedValue([]);
-    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo as any);
+    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo);
     const students = [makeStudent("s1"), makeStudent("s2")];
 
     const result = await useCase.execute("user-1", students, 3, 2026);
@@ -62,7 +62,7 @@ describe("EnsureMonthlyPaymentRecordsUseCase", () => {
     }).value!;
 
     mockRepo.findByUserAndMonth.mockResolvedValue([existing]);
-    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo as any);
+    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo);
 
     const result = await useCase.execute("user-1", [makeStudent("s1")], 3, 2026);
 
