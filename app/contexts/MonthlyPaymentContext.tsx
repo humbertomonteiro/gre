@@ -35,6 +35,7 @@ export type { StudentPaymentView } from "./monthlyPaymentView";
 
 // ─── tipos exportados ─────────────────────────────────────────────────────────
 
+
 interface MonthlyPaymentContextType {
   // navegação de mês
   viewMonth: number; // 1–12
@@ -170,6 +171,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   const { views: monthView, notStartedStudents } = useMemo(
     () => buildMonthView(students, records, viewMonth, viewYear, now, lateFeeConfig),
     [students, records, viewMonth, viewYear, now, lateFeeConfig]
+
   );
 
   // ── notificações reais (qualquer mês, a partir do início) ────────────────
@@ -253,6 +255,12 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     if (!student.hasStartedByMonth(viewMonth, viewYear)) {
       return { error: NOT_STARTED_ERROR };
     }
+    if (!student.isMonthInContract(viewMonth, viewYear)) {
+      return {
+        error:
+          "Este mês está fora do período do contrato do aluno. Renove o contrato para voltar a cobrar.",
+      };
+    }
 
     const existingRecord = records.find((r) => r.studentId === student.id);
 
@@ -325,6 +333,9 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     if (!user?.id) return { error: "Usuário não autenticado" };
     if (!student.hasStartedByMonth(viewMonth, viewYear)) {
       return { error: NOT_STARTED_ERROR };
+    }
+    if (!student.isMonthInContract(viewMonth, viewYear)) {
+      return { error: "Este mês está fora do período do contrato do aluno." };
     }
 
     const existingRecord = records.find((r) => r.studentId === student.id);

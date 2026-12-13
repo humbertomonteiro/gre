@@ -66,6 +66,30 @@ service cloud.firestore {
         && validCivilOrTimestamp(data, 'supportStartDate');
     }
 
+    // Contrato: quando os campos estão presentes, precisam ser
+    // válidos. Documentos antigos sem contrato continuam aceitos
+    // (o app os lê como contrato indefinido).
+    function validContractFields(data) {
+      return (!('contractDurationMonths' in data)
+          || data.contractDurationMonths == null
+          || data.contractDurationMonths == 6
+          || data.contractDurationMonths == 12)
+        && validCivilDate(data, 'contractStartDate')
+        && (!('contractEndDate' in data)
+          || data.contractEndDate == null
+          || (data.contractEndDate is string
+            && data.contractEndDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('contractTerminatedAt' in data)
+          || data.contractTerminatedAt == null
+          || (data.contractTerminatedAt is string
+            && data.contractTerminatedAt.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('contractStatus' in data)
+          || data.contractStatus in ['vigente', 'vencido', 'rescindido'])
+        && (!('contractRenewals' in data)
+          || (data.contractRenewals is list
+            && data.contractRenewals.size() <= 50));
+    }
+
     function validMonthlyPaymentMoneyDates(data) {
       return validCents(data, 'expectedValueCents', 1)
         && validCents(data, 'paidValueCents', 0)
@@ -100,8 +124,8 @@ service cloud.firestore {
       // em vez de erro de permissão (ids são UUIDs; nenhum dado vaza).
       allow get: if resource == null || ownerOnly();
       allow list: if ownerOnly();
-      allow create: if ownsIncoming() && validStudentMoneyDates(request.resource.data);
-      allow update: if ownerOnly() && ownsIncoming() && validStudentMoneyDates(request.resource.data);
+      allow create: if ownsIncoming() && validStudentMoneyDates(request.resource.data) && validContractFields(request.resource.data);
+      allow update: if ownerOnly() && ownsIncoming() && validStudentMoneyDates(request.resource.data) && validContractFields(request.resource.data);
       allow delete: if ownerOnly();
     }
 
@@ -156,6 +180,37 @@ service cloud.firestore {
         && !('token' in request.resource.data);
       allow delete: if isSignedIn() && request.auth.uid == uid;
       // Sem listagem: o app/cron busca a configuração pelo UID.
+      allow list: if false;
+    }
+
+    // Configuração da escola (dados usados nos documentos do
+    // aluno): o id do documento é o UID, sem segredos. Os campos
+    // textuais são validados quanto ao tipo/tamanho quando
+    // presentes.
+    function validSchoolSettings(data) {
+      return data.userId is string
+        && (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 200))
+        && (!('legalResponsible' in data) || (data.legalResponsible is string && data.legalResponsible.size() <= 200))
+        && (!('documentId' in data) || (data.documentId is string && data.documentId.size() <= 30))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 2));
+    }
+
+    match /schoolSettings/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && validSchoolSettings(request.resource.data);
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && validSchoolSettings(request.resource.data);
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+      // Sem listagem: o app busca a configuração pelo UID.
       allow list: if false;
     }
 

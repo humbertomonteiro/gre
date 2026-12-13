@@ -68,11 +68,20 @@ import {
   formatCivilDateBR,
   todayCivil,
 } from "@/core/application/dates/civilDate";
+import {
+  contractDurationLabel,
+  ContractDurationMonths,
+} from "@/core/application/contract/contract";
+import { DOCUMENT_CATALOG } from "@/core/application/documents/documentTypes";
+import WhatsAppButton from "./WhatsAppButton";
+import { guardianGreetingMessage } from "@/core/application/whatsapp/whatsappLink";
 
-type Tab = "dados" | "anotacoes" | "pagamentos";
+type Tab = "dados" | "contrato" | "documentos" | "anotacoes" | "pagamentos";
 
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "dados", label: "Dados", icon: Users },
+  { id: "contrato", label: "Contrato", icon: FileText },
+  { id: "documentos", label: "Documentos", icon: Printer },
   { id: "anotacoes", label: "Anotações", icon: ClipboardList },
   { id: "pagamentos", label: "Pagamentos", icon: Wallet },
 ];
@@ -144,11 +153,25 @@ export default function StudentDetailsCard({
   // Exportação de dados do aluno (LGPD)
   const [isExporting, setIsExporting] = useState(false);
 
+  // Contrato: edição, renovação e rescisão
+  const [contractAction, setContractAction] = useState<
+    "none" | "edit" | "renew" | "terminate"
+  >("none");
+  const [contractDuration, setContractDuration] =
+    useState<string>("indefinido");
+  const [contractStart, setContractStart] = useState("");
+  const [renewDuration, setRenewDuration] = useState<string>("6");
+  const [terminationDate, setTerminationDate] = useState(todayCivil());
+  const [terminationReason, setTerminationReason] = useState("");
+  const [isSavingContract, setIsSavingContract] = useState(false);
+
   // Reset do formulário quando o aluno/modo muda (ajuste durante a
   // renderização, padrão recomendado pelo React em vez de useEffect).
   const [prevStudent, setPrevStudent] = useState(student);
   const [prevMode, setPrevMode] = useState(mode);
-  if (student !== prevStudent || mode !== prevMode) {
+  // Compara pelo id: atualizar o mesmo aluno (ex.: renovar o
+  // contrato) não deve resetar a aba nem o formulário.
+  if (student.id !== prevStudent.id || mode !== prevMode) {
     setPrevStudent(student);
     setPrevMode(mode);
     setEditedStudent(student.toDTO());
@@ -159,13 +182,15 @@ export default function StudentDetailsCard({
     setNoticeSubject("");
     setNoticeBody("");
     setNoticeErrors({});
+    setContractAction("none");
+    setTerminationReason("");
   }
 
   useEffect(() => {
     if (isOpen && activeTab === "anotacoes") {
       loadNotes(student.id);
     }
-    if (isOpen && activeTab === "pagamentos") {
+    if (isOpen && (activeTab === "pagamentos" || activeTab === "documentos")) {
       loadHistory(student.id, student.supportStartDate);
     }
   }, [isOpen, activeTab, student.id, student.supportStartDate, loadNotes, loadHistory]);
@@ -382,6 +407,85 @@ export default function StudentDetailsCard({
     }
   };
 
+  const parseDuration = (value: string): ContractDurationMonths =>
+    value === "6" ? 6 : value === "12" ? 12 : null;
+
+  const saveContractUpdate = async (
+    updates: Partial<StudentProps>,
+    successMessage: string
+  ) => {
+    if (isSavingContract) return;
+    setIsSavingContract(true);
+    try {
+      const result = await makeUpdateStudentUseCase().execute(
+        student.id,
+        updates
+      );
+      if (!result.isSuccess || !result.value) {
+        toast.error(
+          friendlyErrorMessage(result.error, "Não foi possível atualizar o contrato.")
+        );
+        return;
+      }
+      updateStudent(result.value);
+      setContractAction("none");
+      toast.success(successMessage);
+    } catch (error) {
+      toast.error(
+        friendlyErrorMessage(error, "Erro inesperado ao atualizar o contrato.")
+      );
+    } finally {
+      setIsSavingContract(false);
+    }
+  };
+
+  const handleEditContract = () => {
+    void saveContractUpdate(
+      {
+        contractDurationMonths: parseDuration(contractDuration),
+        contractStartDate: contractStart || student.contractStartDate,
+      },
+      "Contrato atualizado."
+    );
+  };
+
+  const handleRenewContract = () => {
+    const renewed = student.renewContract(parseDuration(renewDuration));
+    if (!renewed.isSuccess || !renewed.value) {
+      toast.error(
+        friendlyErrorMessage(renewed.error, "Não foi possível renovar o contrato.")
+      );
+      return;
+    }
+    void saveContractUpdate(renewed.value.toDTO(), "Contrato renovado.");
+  };
+
+  const handleTerminateContract = () => {
+    const terminated = student.terminateContract(
+      terminationDate,
+      terminationReason.trim() || null
+    );
+    if (!terminated.isSuccess || !terminated.value) {
+      toast.error(
+        friendlyErrorMessage(terminated.error, "Não foi possível rescindir o contrato.")
+      );
+      return;
+    }
+    void saveContractUpdate(terminated.value.toDTO(), "Contrato rescindido.");
+  };
+
+  const openContractEdit = () => {
+    setContractDuration(
+      student.contractDurationMonths === 6
+        ? "6"
+        : student.contractDurationMonths === 12
+          ? "12"
+          : "indefinido"
+    );
+    setContractStart(student.contractStartDate);
+    setContractAction("edit");
+  };
+
   const handleTabKeyDown = (e: React.KeyboardEvent, index: number) => {
     let nextIndex: number | null = null;
     if (e.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
@@ -422,6 +526,14 @@ export default function StudentDetailsCard({
         <div className="flex items-center gap-1">
           {!isEditing && (
             <>
+              <WhatsAppButton
+                phone={student.phone}
+                message={guardianGreetingMessage({
+                  guardianName: student.guardianName,
+                  studentName: student.name,
+                })}
+                studentName={student.name}
+              />
               <button
                 onClick={() =>
                   router.push(`/dashboard/student/${student.id}/contrato`)
@@ -829,6 +941,51 @@ export default function StudentDetailsCard({
               </FormField>
             </div>
 
+            <div className="grid grid-cols-2 gap-4">
+              <FormField name="contractDurationMonths" label="Duração do Contrato">
+                <select
+                  value={
+                    editedStudent.contractDurationMonths === 6
+                      ? "6"
+                      : editedStudent.contractDurationMonths === 12
+                        ? "12"
+                        : "indefinido"
+                  }
+                  onChange={(e) =>
+                    setEditedStudent({
+                      ...editedStudent,
+                      contractDurationMonths:
+                        e.target.value === "6"
+                          ? 6
+                          : e.target.value === "12"
+                            ? 12
+                            : null,
+                    })
+                  }
+                  className={inputClassName()}
+                  disabled={isLoading}
+                >
+                  <option value="6">6 meses</option>
+                  <option value="12">1 ano</option>
+                  <option value="indefinido">Indefinido</option>
+                </select>
+              </FormField>
+              <FormField name="contractStartDate" label="Início do Contrato">
+                <input
+                  type="date"
+                  value={editedStudent.contractStartDate ?? editedStudent.supportStartDate}
+                  onChange={(e) =>
+                    setEditedStudent({
+                      ...editedStudent,
+                      contractStartDate: e.target.value,
+                    })
+                  }
+                  className={inputClassName()}
+                  disabled={isLoading}
+                />
+              </FormField>
+            </div>
+
             <FormField name="cognitiveDifficulty" label="Dificuldade Cognitiva">
               <textarea
                 rows={3}
@@ -1047,6 +1204,323 @@ export default function StudentDetailsCard({
                 classes.find((c) => c.id === student.classId)?.name
               }
             />
+          </div>
+        ) : activeTab === "contrato" ? (
+          /* ── VIEW MODE: CONTRATO ── */
+          <div
+            role="tabpanel"
+            id="student-panel-contrato"
+            aria-labelledby="student-tab-contrato"
+            className="space-y-4"
+          >
+            {(() => {
+              const contract = student.contractInfo();
+              return (
+                <>
+                  <div className="bg-slate-50 rounded-xl p-4 space-y-3">
+                    <InfoRow
+                      icon={FileText}
+                      label="Status do contrato"
+                      value={
+                        contract.status === "vencido"
+                          ? `Vencido em ${formatDate(contract.endDate!)} — renove para continuar cobrando`
+                          : contract.status === "rescindido"
+                            ? `Rescindido em ${formatDate(contract.terminatedAt!)}`
+                            : contract.daysToEnd !== null && contract.daysToEnd <= 30
+                              ? `Vigente — vence em ${contract.daysToEnd} ${contract.daysToEnd === 1 ? "dia" : "dias"}`
+                              : "Vigente"
+                      }
+                    />
+                    <InfoRow
+                      icon={Calendar}
+                      label="Início do contrato"
+                      value={formatDate(contract.startDate)}
+                    />
+                    <InfoRow
+                      icon={Calendar}
+                      label="Duração"
+                      value={contractDurationLabel(contract.durationMonths)}
+                    />
+                    <InfoRow
+                      icon={Calendar}
+                      label="Término"
+                      value={
+                        contract.endDate
+                          ? formatDate(contract.endDate)
+                          : "Sem término (indefinido)"
+                      }
+                    />
+                    {contract.terminationReason && (
+                      <InfoRow
+                        icon={FileText}
+                        label="Motivo da rescisão"
+                        value={contract.terminationReason}
+                      />
+                    )}
+                    <p className="text-xs text-slate-500">
+                      A cobrança mensal só existe dentro do período do
+                      contrato. Meses fora do período não geram
+                      mensalidade nem atraso.
+                    </p>
+                  </div>
+
+                  {contract.renewals.length > 0 && (
+                    <div className="bg-slate-50 rounded-xl p-4 space-y-2">
+                      <p className="text-sm font-medium text-slate-700">
+                        Histórico de renovações
+                      </p>
+                      {contract.renewals.map((renewal, i) => (
+                        <p key={i} className="text-sm text-slate-600">
+                          {formatDate(renewal.renewedAt)} —{" "}
+                          {contractDurationLabel(renewal.durationMonths)}
+                          {renewal.newEndDate
+                            ? `, novo término em ${formatDate(renewal.newEndDate)}`
+                            : ", contrato indefinido"}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  {contractAction === "none" && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={openContractEdit}
+                        className="flex items-center gap-2 min-h-11 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
+                      >
+                        <Edit className="w-4 h-4" aria-hidden="true" />
+                        Editar contrato
+                      </button>
+                      <button
+                        onClick={() => setContractAction("renew")}
+                        className="flex items-center gap-2 min-h-11 px-4 py-2 border border-blue-600 text-blue-700 rounded-lg hover:bg-blue-50 text-sm"
+                      >
+                        <Plus className="w-4 h-4" aria-hidden="true" />
+                        {contract.status === "rescindido"
+                          ? "Reativar contrato"
+                          : "Renovar"}
+                      </button>
+                      {contract.status !== "rescindido" && (
+                        <button
+                          onClick={() => setContractAction("terminate")}
+                          className="flex items-center gap-2 min-h-11 px-4 py-2 border border-red-300 text-red-700 rounded-lg hover:bg-red-50 text-sm"
+                        >
+                          <X className="w-4 h-4" aria-hidden="true" />
+                          Rescindir
+                        </button>
+                      )}
+                      <button
+                        onClick={() =>
+                          router.push(
+                            `/dashboard/student/${student.id}/documentos?doc=contrato`
+                          )
+                        }
+                        className="flex items-center gap-2 min-h-11 px-4 py-2 border border-slate-500 text-slate-700 rounded-lg hover:bg-slate-50 text-sm"
+                      >
+                        <Printer className="w-4 h-4" aria-hidden="true" />
+                        Imprimir contrato
+                      </button>
+                    </div>
+                  )}
+
+                  {contractAction === "edit" && (
+                    <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-4">
+                      <p className="text-sm font-medium text-slate-700">
+                        Editar contrato
+                      </p>
+                      <FormField name="contractDuration" label="Duração do contrato">
+                        <select
+                          value={contractDuration}
+                          onChange={(e) => setContractDuration(e.target.value)}
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingContract}
+                        >
+                          <option value="6">6 meses</option>
+                          <option value="12">1 ano</option>
+                          <option value="indefinido">Indefinido</option>
+                        </select>
+                      </FormField>
+                      <FormField name="contractStart" label="Início do contrato">
+                        <input
+                          type="date"
+                          value={contractStart}
+                          onChange={(e) => setContractStart(e.target.value)}
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingContract}
+                        />
+                      </FormField>
+                      <p className="text-xs text-slate-500">
+                        O término é recalculado a partir do início e da
+                        duração, reaplicando as renovações registradas.
+                      </p>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          onClick={() => setContractAction("none")}
+                          disabled={isSavingContract}
+                          className="min-h-11 px-4 py-2 text-slate-700 border border-slate-500 rounded-lg hover:bg-slate-100 text-sm disabled:opacity-50"
+                        >
+                          Cancelar
+                        </button>
+                        <SubmitButton
+                          onClick={handleEditContract}
+                          loading={isSavingContract}
+                          loadingLabel="Salvando..."
+                          className="text-sm"
+                        >
+                          Salvar contrato
+                        </SubmitButton>
+                      </div>
+                    </div>
+                  )}
+
+                  {contractAction === "renew" && (
+                    <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-4">
+                      <p className="text-sm font-medium text-slate-700">
+                        {contract.status === "rescindido"
+                          ? "Reativar contrato"
+                          : "Renovar contrato"}
+                      </p>
+                      <FormField name="renewDuration" label="Novo período">
+                        <select
+                          value={renewDuration}
+                          onChange={(e) => setRenewDuration(e.target.value)}
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingContract}
+                        >
+                          <option value="6">6 meses</option>
+                          <option value="12">1 ano</option>
+                          <option value="indefinido">Indefinido</option>
+                        </select>
+                      </FormField>
+                      <p className="text-xs text-slate-500">
+                        {contract.status === "rescindido"
+                          ? "O contrato volta a valer a partir de hoje, e a cobrança recomeça neste mês."
+                          : contract.status === "vencido"
+                            ? "O novo período começa hoje e a cobrança recomeça neste mês."
+                            : "O novo período é acrescentado ao término atual."}{" "}
+                        Depois de renovar, gere o termo na aba Documentos.
+                      </p>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          onClick={() => setContractAction("none")}
+                          disabled={isSavingContract}
+                          className="min-h-11 px-4 py-2 text-slate-700 border border-slate-500 rounded-lg hover:bg-slate-100 text-sm disabled:opacity-50"
+                        >
+                          Cancelar
+                        </button>
+                        <SubmitButton
+                          onClick={handleRenewContract}
+                          loading={isSavingContract}
+                          loadingLabel="Renovando..."
+                          className="text-sm"
+                        >
+                          Confirmar renovação
+                        </SubmitButton>
+                      </div>
+                    </div>
+                  )}
+
+                  {contractAction === "terminate" && (
+                    <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-4">
+                      <p className="text-sm font-medium text-slate-700">
+                        Rescindir contrato
+                      </p>
+                      <FormField name="terminationDate" label="Data da rescisão">
+                        <input
+                          type="date"
+                          value={terminationDate}
+                          onChange={(e) => setTerminationDate(e.target.value)}
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingContract}
+                        />
+                      </FormField>
+                      <FormField name="terminationReason" label="Motivo (opcional)">
+                        <input
+                          type="text"
+                          value={terminationReason}
+                          onChange={(e) => setTerminationReason(e.target.value)}
+                          placeholder="Ex.: mudança de cidade da família"
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingContract}
+                        />
+                      </FormField>
+                      <p className="text-xs text-slate-600">
+                        A cobrança vai até o mês da rescisão. Mensalidades
+                        em aberto continuam registradas. Depois, gere o
+                        termo de rescisão na aba Documentos.
+                      </p>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          onClick={() => setContractAction("none")}
+                          disabled={isSavingContract}
+                          className="min-h-11 px-4 py-2 text-slate-700 border border-slate-500 rounded-lg hover:bg-slate-100 text-sm disabled:opacity-50"
+                        >
+                          Cancelar
+                        </button>
+                        <SubmitButton
+                          onClick={handleTerminateContract}
+                          loading={isSavingContract}
+                          loadingLabel="Rescindindo..."
+                          variant="danger"
+                          className="text-sm"
+                        >
+                          Confirmar rescisão
+                        </SubmitButton>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        ) : activeTab === "documentos" ? (
+          /* ── VIEW MODE: DOCUMENTOS ── */
+          <div
+            role="tabpanel"
+            id="student-panel-documentos"
+            aria-labelledby="student-tab-documentos"
+            className="space-y-3"
+          >
+            <p className="text-sm text-slate-600">
+              Documentos gerados com os dados do aluno, do responsável e da
+              escola, prontos para imprimir ou salvar em PDF. Os dados da
+              escola ficam em{" "}
+              <Link href="/dashboard/escola" className="text-blue-700 hover:underline">
+                Dados da Escola
+              </Link>
+              .
+            </p>
+            {DOCUMENT_CATALOG.map((entry) => (
+              <div
+                key={entry.id}
+                className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">
+                    {entry.title}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {entry.description}
+                  </p>
+                  {entry.id === "recibo" && !historyLoading && (
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {history.filter((p) => p.status === "paid").length}{" "}
+                      mensalidade(s) paga(s) com recibo disponível.
+                    </p>
+                  )}
+                </div>
+                <button
+                  onClick={() =>
+                    router.push(
+                      `/dashboard/student/${student.id}/documentos?doc=${entry.id}`
+                    )
+                  }
+                  className="flex items-center gap-2 min-h-11 px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm shrink-0"
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  Abrir
+                </button>
+              </div>
+            ))}
           </div>
         ) : activeTab === "anotacoes" ? (
           /* ── VIEW MODE: ANOTAÇÕES ── */

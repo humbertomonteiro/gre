@@ -119,11 +119,17 @@ export class SendPaymentRemindersUseCase {
           continue;
         }
 
-        // Mensalidade não existe antes de o aluno começar: um
-        // registro retroativo indevido nunca gera lembrete.
+        // Sem mensalidade não há lembrete: antes do início do
+        // aluno ou fora do período do contrato, o registro (se
+        // existir) é indevido e nunca gera cobrança.
         if (!student.hasStartedByMonth(payment.month, payment.year)) {
           if (whatsappType) skip("whatsapp", "antes-do-inicio");
           if (emailType) skip("email", "antes-do-inicio");
+          continue;
+        }
+        if (!student.isMonthInContract(payment.month, payment.year)) {
+          if (whatsappType) skip("whatsapp", "fora-do-contrato");
+          if (emailType) skip("email", "fora-do-contrato");
           continue;
         }
 

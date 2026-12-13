@@ -6,7 +6,13 @@ import type { CivilDate } from "@/core/application/dates/civilDate";
 import {
   isCivilDate,
   isMonthBeforeStart,
+  todayCivil,
 } from "@/core/application/dates/civilDate";
+import {
+  contractInfoOf,
+  isMonthInContract,
+  type ContractFields,
+} from "@/core/application/contract/contract";
 import type {
   LateFeeConfig,
   LateFeeConfigReader,
@@ -273,10 +279,37 @@ export class PortalService {
     return { guardianEmail: context.email, students };
   }
 
+  /** Campos de contrato do registro, no formato do módulo de contratos. */
+  private contractFields(student: PortalStudentRecord): ContractFields {
+    return {
+      contractDurationMonths:
+        student.contractDurationMonths === 6 ||
+        student.contractDurationMonths === 12
+          ? student.contractDurationMonths
+          : null,
+      contractStartDate: isCivilDate(student.contractStartDate ?? "")
+        ? (student.contractStartDate as CivilDate)
+        : undefined,
+      contractEndDate: isCivilDate(student.contractEndDate ?? "")
+        ? (student.contractEndDate as CivilDate)
+        : null,
+      contractStatus:
+        student.contractStatus === "vigente" ||
+        student.contractStatus === "vencido" ||
+        student.contractStatus === "rescindido"
+          ? student.contractStatus
+          : undefined,
+      contractTerminatedAt: isCivilDate(student.contractTerminatedAt ?? "")
+        ? (student.contractTerminatedAt as CivilDate)
+        : null,
+    };
+  }
+
   /**
-   * Mensalidades exibíveis à família: competências anteriores ao
-   * mês de início do aluno não existiam (regra do financeiro) e
-   * ficam fora da lista, dos totais e dos recibos do portal.
+   * Mensalidades exibíveis à família: a mesma interseção do
+   * financeiro — competências anteriores ao mês de início do
+   * aluno ou fora do período do contrato não existiam como
+   * cobrança e ficam fora da lista, dos totais e dos recibos.
    */
   private validPayments(
     student: PortalStudentRecord,
@@ -284,7 +317,12 @@ export class PortalService {
   ) {
     if (!isCivilDate(student.supportStartDate)) return payments;
     const start = student.supportStartDate;
-    return payments.filter((p) => !isMonthBeforeStart(start, p.month, p.year));
+    const fields = this.contractFields(student);
+    return payments.filter(
+      (p) =>
+        !isMonthBeforeStart(start, p.month, p.year) &&
+        isMonthInContract(fields, start, p.month, p.year)
+    );
   }
 
   private toPaymentView(
@@ -376,13 +414,21 @@ export class PortalService {
         scopeLabel: pub.studentId ? "Para este aluno" : "Para a turma",
       }));
 
-    const contractStatus = student.contractStatus ?? null;
+    // Status derivado dos campos reais do contrato (o status
+    // gravado pode estar defasado; a derivação é a fonte única).
+    const contractInfo = isCivilDate(student.supportStartDate)
+      ? contractInfoOf(
+          this.contractFields(student),
+          student.supportStartDate,
+          todayCivil(new Date(this.now()))
+        )
+      : null;
     const statusLabel =
-      contractStatus === "rescindido"
+      contractInfo?.status === "rescindido"
         ? "Rescindido"
-        : contractStatus === "vencido"
+        : contractInfo?.status === "vencido"
           ? "Vencido"
-          : student.contractEndDate
+          : contractInfo?.endDate
             ? "Vigente"
             : "Vigente (sem prazo definido)";
 
@@ -398,8 +444,8 @@ export class PortalService {
       guardianName: student.guardianName,
       schoolName: student.schoolName,
       contract: {
-        startDate: student.contractStartDate ?? student.supportStartDate,
-        endDate: student.contractEndDate ?? null,
+        startDate: contractInfo?.startDate ?? student.supportStartDate,
+        endDate: contractInfo?.endDate ?? null,
         statusLabel,
         monthlyPaymentCents: student.monthlyPaymentCents,
         paymentDay: student.paymentDay,

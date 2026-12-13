@@ -19,6 +19,11 @@ export type StudentErrorFild =
   | "guardianEmailConsent"
   | "guardianWhatsappConsent"
   | "guardianDataConsent"
+  | "contractDurationMonths"
+  | "contractStartDate"
+  | "contractEndDate"
+  | "contractTerminatedAt"
+  | "contractRenewals"
   | "userId";
 
 export class StudentError extends AppError {

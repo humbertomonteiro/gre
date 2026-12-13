@@ -39,6 +39,12 @@ import {
   parseCivilDate,
   todayCivil,
 } from "@/core/application/dates/civilDate";
+import WhatsAppButton from "@/app/components/WhatsAppButton";
+import {
+  guardianGreetingMessage,
+  overdueWhatsAppMessage,
+} from "@/core/application/whatsapp/whatsappLink";
+import Link from "next/link";
 import {
   LateFeeConfig,
   LateFeeMode,
@@ -457,15 +463,32 @@ function LateFeeModal({ onClose }: { onClose: () => void }) {
 
 function PaymentRow({
   item,
+  month,
+  year,
   onRegister,
   onEdit,
 }: {
   item: StudentPaymentView;
+  month: number;
+  year: number;
   onRegister: () => void;
   onEdit: () => void;
 }) {
   const { student, payment, computedStatus, dueDate, expectedValueCents, daysLate, amountDueCents } = item;
   const cfg = STATUS_CONFIG[computedStatus];
+  const whatsappMessage =
+    computedStatus === "overdue"
+      ? overdueWhatsAppMessage({
+          guardianName: student.guardianName,
+          studentName: student.name,
+          month,
+          year,
+          amountDueCents,
+        })
+      : guardianGreetingMessage({
+          guardianName: student.guardianName,
+          studentName: student.name,
+        });
 
   return (
     <div className="flex items-center gap-4 p-4 rounded-xl hover:bg-slate-50 transition-colors group">
@@ -516,6 +539,11 @@ function PaymentRow({
 
       {/* Ações */}
       <div className="flex items-center gap-1 shrink-0">
+        <WhatsAppButton
+          phone={student.phone}
+          message={whatsappMessage}
+          studentName={student.name}
+        />
         {computedStatus === "paid" ? (
           <button
             onClick={onEdit}
@@ -525,7 +553,7 @@ function PaymentRow({
           >
             <Pencil className="w-4 h-4" aria-hidden="true" />
           </button>
-        ) : computedStatus !== "future" ? (
+        ) : computedStatus === "pending" || computedStatus === "overdue" ? (
           <button
             onClick={onRegister}
             className="flex items-center gap-1.5 min-h-11 px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700 transition-colors"
@@ -587,16 +615,25 @@ export default function FinancePage() {
   };
 
   // ── stats ────────────────────────────────────────────────────────────────
-  const totalEsperado = monthView.reduce((s, v) => s + v.expectedValueCents, 0);
-  const totalRecebido = monthView
+  // A cobrança é baseada no contrato: os totais consideram só as
+  // competências dentro do período do contrato de cada aluno.
+  const inContractView = monthView.filter((v) => v.inContract);
+  const outsideContractView = monthView.filter((v) => !v.inContract);
+  const totalEsperado = inContractView.reduce((s, v) => s + v.expectedValueCents, 0);
+  const totalRecebido = inContractView
     .filter((v) => v.computedStatus === "paid")
     .reduce((s, v) => s + (v.payment?.paidValueCents ?? v.expectedValueCents), 0);
-  const totalPendente = monthView
+  const totalPendente = inContractView
     .filter((v) => v.computedStatus === "pending")
     .reduce((s, v) => s + v.expectedValueCents, 0);
-  const totalAtrasado = monthView
+  const totalAtrasado = inContractView
     .filter((v) => v.computedStatus === "overdue")
     .reduce((s, v) => s + v.amountDueCents, 0);
+
+  // Contratos vencendo em até 30 dias ou já vencidos sem renovação.
+  const contractsNeedingAttention = students.filter(
+    (s) => s.contractInfo().needsAttention
+  );
 
   const pctRecebido =
     totalEsperado > 0
@@ -605,13 +642,15 @@ export default function FinancePage() {
 
   // ── filtro ───────────────────────────────────────────────────────────────
   const filtered =
-    filter === "all" ? monthView : monthView.filter((v) => v.computedStatus === filter);
+    filter === "all"
+      ? inContractView
+      : inContractView.filter((v) => v.computedStatus === filter);
 
   const FILTERS: { key: FilterStatus; label: string; count: number }[] = [
-    { key: "all",     label: "Todos",     count: monthView.length },
-    { key: "paid",    label: "Pagos",     count: monthView.filter((v) => v.computedStatus === "paid").length },
-    { key: "pending", label: "Pendentes", count: monthView.filter((v) => v.computedStatus === "pending").length },
-    { key: "overdue", label: "Atrasados", count: monthView.filter((v) => v.computedStatus === "overdue").length },
+    { key: "all",     label: "Todos",     count: inContractView.length },
+    { key: "paid",    label: "Pagos",     count: inContractView.filter((v) => v.computedStatus === "paid").length },
+    { key: "pending", label: "Pendentes", count: inContractView.filter((v) => v.computedStatus === "pending").length },
+    { key: "overdue", label: "Atrasados", count: inContractView.filter((v) => v.computedStatus === "overdue").length },
   ];
 
   return (
@@ -678,6 +717,37 @@ export default function FinancePage() {
           />
         ) : (
           <>
+            {/* ── Alerta de contratos ── */}
+            {contractsNeedingAttention.length > 0 && (
+              <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="text-sm text-amber-800">
+                  <p className="font-medium">
+                    {contractsNeedingAttention.length === 1
+                      ? "1 contrato precisa de atenção"
+                      : `${contractsNeedingAttention.length} contratos precisam de atenção`}
+                    :{" "}
+                    {contractsNeedingAttention
+                      .map((s) => {
+                        const info = s.contractInfo();
+                        return info.status === "vencido"
+                          ? `${s.name} (vencido em ${formatCivilDateBR(info.endDate!)})`
+                          : `${s.name} (vence em ${info.daysToEnd} dia${info.daysToEnd === 1 ? "" : "s"})`;
+                      })
+                      .join("; ")}
+                    .
+                  </p>
+                  <p className="mt-0.5">
+                    Contrato vencido não gera cobrança.{" "}
+                    <Link href="/dashboard/student" className="font-semibold underline hover:text-amber-900">
+                      Renovar no cadastro do aluno
+                    </Link>
+                    .
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* ── Alerta de atrasados ── */}
             {overdueCount > 0 && (
               <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
@@ -840,10 +910,38 @@ export default function FinancePage() {
                     <PaymentRow
                       key={item.student.id}
                       item={item}
+                      month={viewMonth}
+                      year={viewYear}
                       onRegister={() => setModalItem(item)}
                       onEdit={() => setModalItem(item)}
                     />
                   ))}
+                </div>
+              )}
+
+              {/* ── Fora do período do contrato ── */}
+              {!isLoading && outsideContractView.length > 0 && (
+                <div className="border-t border-slate-100 px-4 py-4">
+                  <p className="text-sm font-semibold text-slate-700">
+                    Fora do período do contrato
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5 mb-3">
+                    Sem cobrança neste mês: a mensalidade só existe dentro
+                    do período do contrato. Renove o contrato no cadastro
+                    do aluno para voltar a cobrar.
+                  </p>
+                  <div className="divide-y divide-slate-50">
+                    {outsideContractView.map((item) => (
+                      <PaymentRow
+                        key={item.student.id}
+                        item={item}
+                        month={viewMonth}
+                        year={viewYear}
+                        onRegister={() => setModalItem(item)}
+                        onEdit={() => setModalItem(item)}
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

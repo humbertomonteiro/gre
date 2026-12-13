@@ -69,6 +69,10 @@ function toStudentRecord(
     supportStartDate: dateField(data.supportStartDate),
     monthlyPaymentCents,
     paymentDay: asNumber(data.paymentDay, 1),
+    contractDurationMonths:
+      typeof data.contractDurationMonths === "number"
+        ? data.contractDurationMonths
+        : null,
     contractStartDate:
       typeof data.contractStartDate === "string"
         ? data.contractStartDate
@@ -77,6 +81,10 @@ function toStudentRecord(
       typeof data.contractEndDate === "string" ? data.contractEndDate : null,
     contractStatus:
       typeof data.contractStatus === "string" ? data.contractStatus : null,
+    contractTerminatedAt:
+      typeof data.contractTerminatedAt === "string"
+        ? data.contractTerminatedAt
+        : null,
   };
 }
 

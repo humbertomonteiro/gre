@@ -1,6 +1,13 @@
 import { Student } from "../../../core/domain/entities";
 import { TransactionStatus } from "./TransactionTypes";
 import { CivilDate } from "../../application/dates/civilDate";
+import type {
+  ContractDurationMonths,
+  ContractRenewal,
+  ContractStatus,
+} from "../../application/contract/contract";
+
+export type { ContractDurationMonths, ContractRenewal, ContractStatus };
 
 export const GRADES = [
   "Infantil 4",
@@ -107,6 +114,19 @@ export interface StudentProps {
   paymentDay: number;
   paymentHistory?: PaymentHistory[];
 
+  /**
+   * Contrato: a cobrança mensal só existe dentro do período do
+   * contrato. Ausentes em alunos antigos = indefinido desde o
+   * `supportStartDate` (ver core/application/contract/contract.ts).
+   */
+  contractDurationMonths?: ContractDurationMonths;
+  contractStartDate?: CivilDate;
+  contractEndDate?: CivilDate | null;
+  contractStatus?: ContractStatus;
+  contractTerminatedAt?: CivilDate | null;
+  contractTerminationReason?: string | null;
+  contractRenewals?: ContractRenewal[];
+
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -136,6 +156,11 @@ export interface CreateStudentDTO {
   schoolDifficulty?: string[] | null;
   reportHistory?: string[];
   healthProfile?: HealthProfile | null;
+
+  /** Duração do contrato: 6, 12 ou null (indefinido). Padrão: indefinido. */
+  contractDurationMonths?: ContractDurationMonths;
+  /** Início do contrato. Padrão: a data de início do atendimento. */
+  contractStartDate?: CivilDate;
 }
 
 export type UpdateStudentDTO = Partial<

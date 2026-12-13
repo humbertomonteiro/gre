@@ -28,13 +28,19 @@ import {
  *   vencimento passado conta como atrasado (com multa), mesmo
  *   sem registro ou antes de o robô diário transicionar o
  *   status. No dia do vencimento ainda é pendente.
+ * - A cobrança é baseada no contrato: competência fora do
+ *   período do contrato não gera pendência nem atraso — o item
+ *   aparece como "outsideContract" (pagamento já feito continua
+ *   visível como pago, fora dos totais).
  */
 
 export interface StudentPaymentView {
   student: Student;
   payment: MonthlyPaymentProps | null; // null = sem registro no Firestore
-  /** Status calculado: pago, atrasado (fato), pendente ou previsto. */
-  computedStatus: PaymentStatus | "future";
+  /** Status calculado: pago, atrasado (fato), pendente, previsto ou fora do contrato. */
+  computedStatus: PaymentStatus | "future" | "outsideContract";
+  /** A competência está dentro do período do contrato do aluno? */
+  inContract: boolean;
   /** Data civil de vencimento ("YYYY-MM-DD") da competência. */
   dueDate: CivilDate;
   /** Valor esperado em centavos inteiros (o do registro, se houver). */
@@ -64,14 +70,18 @@ function buildView(
   const dueDate = record?.dueDate ?? student.dueDateInMonth(month, year);
   if (!dueDate) return null;
 
+  const inContract = student.isMonthInContract(month, year);
+
   const today = todayCivil(now);
   const todayParts = parseCivilDate(today)!;
   const isFutureMonth =
     monthIndex(year, month) > monthIndex(todayParts.year, todayParts.month);
 
-  let computedStatus: PaymentStatus | "future";
+  let computedStatus: PaymentStatus | "future" | "outsideContract";
   if (record?.status === "paid") {
     computedStatus = "paid";
+  } else if (!inContract) {
+    computedStatus = "outsideContract";
   } else if (isFutureMonth) {
     computedStatus = "future";
   } else if (compareCivilDates(today, dueDate) > 0) {
@@ -86,7 +96,9 @@ function buildView(
   let daysLate = 0;
   let monthsLate = 0;
   let amountDueCents = expectedValueCents;
-  if (record) {
+  if (!inContract && record?.status !== "paid") {
+    // Fora do contrato não há atraso nem multa.
+  } else if (record) {
     daysLate = record.daysLate(now);
     monthsLate = record.monthsLate(now);
     amountDueCents = record.amountDueCents(now, lateFee);
@@ -104,6 +116,7 @@ function buildView(
     student,
     payment: record?.toDTO() ?? null,
     computedStatus,
+    inContract,
     dueDate,
     expectedValueCents,
     daysLate,
@@ -162,7 +175,8 @@ export function buildNotificationViews(
     const studentRecords = allRecords.filter(
       (r) =>
         r.studentId === student.id &&
-        student.hasStartedByMonth(r.month, r.year)
+        student.hasStartedByMonth(r.month, r.year) &&
+        student.isMonthInContract(r.month, r.year)
     );
 
     for (const record of studentRecords) {
@@ -182,7 +196,11 @@ export function buildNotificationViews(
     const hasCurrentRecord = studentRecords.some(
       (r) => r.month === today.month && r.year === today.year
     );
-    if (!hasCurrentRecord && student.hasStartedByMonth(today.month, today.year)) {
+    if (
+      !hasCurrentRecord &&
+      student.hasStartedByMonth(today.month, today.year) &&
+      student.isMonthInContract(today.month, today.year)
+    ) {
       const view = buildView(student, null, today.month, today.year, now, lateFee);
       if (view?.computedStatus === "overdue") overdueItems.push(view);
       if (view?.computedStatus === "pending" && view.dueDate === todayCivil(now)) {

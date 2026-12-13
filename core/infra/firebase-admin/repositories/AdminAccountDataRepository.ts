@@ -30,7 +30,7 @@ export class AdminAccountDataRepository implements AccountDataEraser {
       );
     }
 
-    for (const collectionName of ["whatsappSettings", "users"] as const) {
+    for (const collectionName of ["whatsappSettings", "schoolSettings", "users"] as const) {
       const ref = db.collection(collectionName).doc(uid);
       const snap = await ref.get();
       if (snap.exists) {

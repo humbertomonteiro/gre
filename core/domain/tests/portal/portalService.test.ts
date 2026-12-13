@@ -378,6 +378,39 @@ describe("PortalService — sessão e acesso", () => {
     ).rejects.toMatchObject({ statusCode: 404 });
   });
 
+  it("mensalidade fora do período do contrato não aparece no portal e o status é derivado", async () => {
+    const { service, context } = await login(DEFAULT_LATE_FEE_CONFIG, (repo) => {
+      // Contrato de 6 meses a partir de outubro/2026: termina em
+      // março/2027. Abril/2027 está fora do contrato.
+      repo.students[0] = student({
+        contractDurationMonths: 6,
+        contractStartDate: "2026-10-01",
+        contractEndDate: "2027-03-31",
+      });
+      repo.payments.push({
+        id: "pag-fora-contrato",
+        studentId: "aluno-1",
+        userId: "professor-1",
+        month: 4,
+        year: 2027,
+        dueDay: 10,
+        dueDate: "2027-04-10",
+        expectedValueCents: 12000,
+        status: "overdue",
+        overdueSinceDate: "2027-04-10",
+      });
+    });
+    const detail = await service.getStudentDetail(context, "aluno-1");
+    expect(detail.payments.map((p) => p.id)).toEqual(["pag-2", "pag-1"]);
+    expect(detail.totals.overdueCents).toBe(16000);
+    expect(detail.contract.startDate).toBe("2026-10-01");
+    expect(detail.contract.endDate).toBe("2027-03-31");
+    expect(detail.contract.statusLabel).toBe("Vigente");
+    await expect(
+      service.getReceipt(context, "aluno-1", "pag-fora-contrato")
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
   it("recibo só para mensalidade paga do aluno vinculado", async () => {
     const { service, context } = await login();
     const receipt = await service.getReceipt(context, "aluno-1", "pag-1");

@@ -32,9 +32,13 @@ export class RecalculateOverdueStatusUseCase {
       for (const payment of payments) {
         if (payment.status !== "pending") continue;
 
+        // Sem mensalidade não há atraso: registros fora da
+        // interseção (antes do início do aluno ou fora do período
+        // do contrato) nunca são transicionados.
         const student = studentsById?.get(payment.studentId);
         if (student) {
           if (!student.hasStartedByMonth(payment.month, payment.year)) continue;
+          if (!student.isMonthInContract(payment.month, payment.year)) continue;
           if (compareCivilDates(payment.dueDate, student.supportStartDate) < 0)
             continue;
         }

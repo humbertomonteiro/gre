@@ -25,6 +25,16 @@ import {
   toCivilDate,
   todayCivil,
 } from "../../application/dates/civilDate";
+import {
+  ContractInfo,
+  isContractDuration,
+  isMonthInContract,
+  normalizeContractFields,
+  renewContractFields,
+  terminateContractFields,
+  contractInfoOf,
+  ContractDurationMonths,
+} from "../../application/contract/contract";
 import { PaymentHistory } from "../../types/entities";
 
 export class Student {
@@ -32,6 +42,21 @@ export class Student {
 
   public static create(props: StudentProps): Result<Student> {
     try {
+      // Duração de contrato explicitamente inválida é erro de
+      // entrada (a normalização tolerante é para documentos
+      // antigos sem os campos, não para valores errados).
+      if (
+        props.contractDurationMonths !== undefined &&
+        !isContractDuration(props.contractDurationMonths)
+      ) {
+        return Result.failure<Student>(
+          new StudentError(
+            "contractDurationMonths",
+            "A duração do contrato deve ser 6 meses, 1 ano ou indefinida."
+          )
+        );
+      }
+
       const now = new Date();
 
       const validatedProps: StudentProps = {
@@ -70,6 +95,18 @@ export class Student {
 
   public update(updates: UpdateStudentDTO): Result<Student> {
     try {
+      if (
+        updates.contractDurationMonths !== undefined &&
+        !isContractDuration(updates.contractDurationMonths)
+      ) {
+        return Result.failure<Student>(
+          new StudentError(
+            "contractDurationMonths",
+            "A duração do contrato deve ser 6 meses, 1 ano ou indefinida."
+          )
+        );
+      }
+
       const updatedProps: StudentProps = Student.normalizeMoneyAndDates({
         ...this.props,
         ...updates,
@@ -195,6 +232,11 @@ export class Student {
         ? centsToReais(monthlyPaymentCents)
         : props.monthlyPayment,
       paymentHistory,
+      // Contrato: padrões de alunos antigos (indefinido desde o
+      // início do atendimento), término e status recalculados.
+      ...(isCivilDate(supportStartDate)
+        ? normalizeContractFields(props, supportStartDate)
+        : {}),
     };
 
     // Sem chaves `undefined`: o Firestore (Admin SDK) rejeita a escrita.
@@ -222,6 +264,7 @@ export class Student {
       this.validateSchool();
       this.validateAddress();
       this.validateCognitiveDifficulty();
+      this.validateContract();
       this.validateUserId();
 
       return Result.success<void>(undefined);
@@ -576,6 +619,67 @@ export class Student {
       );
   }
 
+  private validateContract(): void {
+    const {
+      contractDurationMonths,
+      contractStartDate,
+      contractEndDate,
+      contractTerminatedAt,
+      contractRenewals,
+    } = this.props;
+
+    if (
+      contractDurationMonths !== undefined &&
+      !isContractDuration(contractDurationMonths)
+    )
+      throw new StudentError(
+        "contractDurationMonths",
+        "A duração do contrato deve ser 6 meses, 1 ano ou indefinida."
+      );
+
+    if (contractStartDate !== undefined && !isCivilDate(contractStartDate))
+      throw new StudentError(
+        "contractStartDate",
+        "A data de início do contrato é inválida."
+      );
+
+    if (
+      contractEndDate !== undefined &&
+      contractEndDate !== null &&
+      !isCivilDate(contractEndDate)
+    )
+      throw new StudentError(
+        "contractEndDate",
+        "A data de término do contrato é inválida."
+      );
+
+    if (
+      contractTerminatedAt !== undefined &&
+      contractTerminatedAt !== null &&
+      !isCivilDate(contractTerminatedAt)
+    )
+      throw new StudentError(
+        "contractTerminatedAt",
+        "A data de rescisão do contrato é inválida."
+      );
+
+    if (
+      isCivilDate(contractStartDate) &&
+      contractEndDate &&
+      compareCivilDates(contractEndDate, contractStartDate) < 0
+    )
+      throw new StudentError(
+        "contractEndDate",
+        "O término do contrato não pode ser anterior ao início."
+      );
+
+    if (contractRenewals !== undefined && !Array.isArray(contractRenewals))
+      throw new StudentError(
+        "contractRenewals",
+        "O histórico de renovações do contrato é inválido."
+      );
+  }
+
   private validateUserId(): void {
     if (!this.props.userId?.trim())
       throw new StudentError("userId", "O userId é obrigatório.");
@@ -643,6 +747,46 @@ export class Student {
   get supportStartDate() {
     return this.props.supportStartDate;
   }
+  get contractDurationMonths() {
+    return this.props.contractDurationMonths ?? null;
+  }
+  get contractStartDate() {
+    return this.props.contractStartDate ?? this.props.supportStartDate;
+  }
+  get contractEndDate() {
+    return this.props.contractEndDate ?? null;
+  }
+  get contractStatus() {
+    return this.contractInfo().status;
+  }
+  get contractTerminatedAt() {
+    return this.props.contractTerminatedAt ?? null;
+  }
+  get contractTerminationReason() {
+    return this.props.contractTerminationReason ?? null;
+  }
+  get contractRenewals() {
+    return this.props.contractRenewals ?? [];
+  }
+
+  /** Visão completa do contrato (status derivado das datas). */
+  public contractInfo(today?: Parameters<typeof contractInfoOf>[2]): ContractInfo {
+    return contractInfoOf(this.props, this.props.supportStartDate, today);
+  }
+
+  /**
+   * A competência está dentro do período do contrato? Fora dele não
+   * existe mensalidade (nem atraso): a cobrança é baseada no
+   * contrato.
+   */
+  public isMonthInContract(month: number, year: number): boolean {
+    return isMonthInContract(
+      this.props,
+      this.props.supportStartDate,
+      month,
+      year
+    );
+  }
 
   /** O aluno já havia começado na competência (mês/ano)? */
   public hasStartedByMonth(month: number, year: number): boolean {
@@ -661,6 +805,38 @@ export class Student {
       this.props.paymentDay,
       month,
       year
+    );
+  }
+
+  /** Renova o contrato pelo período escolhido (reativa se rescindido). */
+  public renewContract(
+    durationMonths: ContractDurationMonths
+  ): Result<Student> {
+    return this.update(
+      renewContractFields(this.props, this.props.supportStartDate, durationMonths)
+    );
+  }
+
+  /** Rescinde o contrato na data informada (cobrança até esse mês). */
+  public terminateContract(
+    terminatedAt: string,
+    reason?: string | null
+  ): Result<Student> {
+    if (!isCivilDate(terminatedAt)) {
+      return Result.failure<Student>(
+        new StudentError(
+          "contractTerminatedAt",
+          "A data de rescisão do contrato é inválida."
+        )
+      );
+    }
+    return this.update(
+      terminateContractFields(
+        this.props,
+        this.props.supportStartDate,
+        terminatedAt,
+        reason
+      )
     );
   }
   get monthlyPaymentCents() {

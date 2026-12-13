@@ -190,6 +190,12 @@ export default function DashboardPage() {
     s.isDataConsentPending()
   ).length;
 
+  // Contratos vencendo em até 30 dias ou vencidos sem renovação:
+  // contrato vencido não gera cobrança (cobrança baseada no contrato).
+  const contratosAtencao = students.filter(
+    (s) => s.contractInfo().needsAttention
+  );
+
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-8">
       {/* ── Header ── */}
@@ -245,6 +251,35 @@ export default function DashboardPage() {
               com o consentimento de tratamento pendente.
             </span>{" "}
             Registre a autorização do responsável na edição de cada aluno.
+          </p>
+          <ArrowRight className="w-4 h-4 text-amber-700 shrink-0" />
+        </Link>
+      )}
+
+      {/* ── Contratos vencendo/vencidos ── */}
+      {contratosAtencao.length > 0 && (
+        <Link
+          href="/dashboard/student"
+          className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-2xl px-5 py-4 hover:bg-amber-100/70 transition-colors"
+        >
+          <CalendarClock className="w-5 h-5 text-amber-700 shrink-0" />
+          <p className="text-sm text-amber-800 flex-1">
+            <span className="font-semibold">
+              {contratosAtencao.length === 1
+                ? "1 contrato vencendo ou vencido"
+                : `${contratosAtencao.length} contratos vencendo ou vencidos`}
+              :
+            </span>{" "}
+            {contratosAtencao
+              .map((s) => {
+                const info = s.contractInfo();
+                return info.status === "vencido"
+                  ? `${s.name} (vencido em ${formatCivilDateBR(info.endDate!)})`
+                  : `${s.name} (vence em ${info.daysToEnd} dia${info.daysToEnd === 1 ? "" : "s"})`;
+              })
+              .join("; ")}
+            . Contrato vencido não gera cobrança — renove para continuar
+            cobrando.
           </p>
           <ArrowRight className="w-4 h-4 text-amber-700 shrink-0" />
         </Link>

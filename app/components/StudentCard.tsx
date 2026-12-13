@@ -14,6 +14,8 @@ import { useToast } from "./feedback/Toast";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 import { formatCents } from "@/core/application/money/money";
 import { compareCivilDates, formatCivilDateBR, todayCivil } from "@/core/application/dates/civilDate";
+import WhatsAppButton from "./WhatsAppButton";
+import { guardianGreetingMessage } from "@/core/application/whatsapp/whatsappLink";
 
 // ─── Modal de confirmação de exclusão ────────────────────────────────────────
 
@@ -225,6 +227,29 @@ export default function StudentCard({ student }: { student: Student }) {
                 </span>
               )
             )}
+            {(() => {
+              const contract = student.contractInfo();
+              if (contract.status === "rescindido")
+                return (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-200 text-slate-700">
+                    Contrato rescindido
+                  </span>
+                );
+              if (contract.status === "vencido")
+                return (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                    Contrato vencido
+                  </span>
+                );
+              if (contract.needsAttention)
+                return (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+                    Contrato vence em {contract.daysToEnd}{" "}
+                    {contract.daysToEnd === 1 ? "dia" : "dias"}
+                  </span>
+                );
+              return null;
+            })()}
           </div>
           <span className="text-sm font-semibold text-slate-800">
             {formatCurrency(student.monthlyPaymentCents)}
@@ -239,6 +264,14 @@ export default function StudentCard({ student }: { student: Student }) {
 
         {/* Ações */}
         <div className="flex gap-2 pt-4 border-t border-slate-100">
+          <WhatsAppButton
+            phone={student.phone}
+            message={guardianGreetingMessage({
+              guardianName: student.guardianName,
+              studentName: student.name,
+            })}
+            studentName={student.name}
+          />
           <button
             onClick={openDetails}
             className="flex-1 min-h-11 py-2 text-sm text-blue-700 hover:bg-blue-50 rounded-lg transition-colors font-medium"
