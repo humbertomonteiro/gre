@@ -1,10 +1,14 @@
 import { UpdateTransactionUseCase } from "../../use-cases/transaction/UpdateTransactionUseCase";
 import { Transaction } from "../../entities";
 import { AppError } from "../../../errors";
+import { TransactionRepository } from "../../../types/repositories";
 
-const mockTransactionRepository = {
-  findById: jest.fn(),
+const mockTransactionRepository: jest.Mocked<TransactionRepository> = {
+  save: jest.fn(),
+  findByUserId: jest.fn(),
   update: jest.fn(),
+  findById: jest.fn(),
+  delete: jest.fn(),
 };
 
 describe("UpdateTransactionUseCase", () => {
@@ -13,7 +17,7 @@ describe("UpdateTransactionUseCase", () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    useCase = new UpdateTransactionUseCase(mockTransactionRepository as any);
+    useCase = new UpdateTransactionUseCase(mockTransactionRepository);
 
     const transactionResult = Transaction.create({
       id: "tx-1",
@@ -38,7 +42,7 @@ describe("UpdateTransactionUseCase", () => {
     expect(result.value?.value).toBe(150);
     expect(mockTransactionRepository.update).toHaveBeenCalledWith(
       "tx-1",
-      expect.any(Transaction)
+      expect.objectContaining({ id: "tx-1", value: 150 })
     );
   });
 

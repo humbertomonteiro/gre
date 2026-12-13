@@ -13,21 +13,6 @@ export interface TransactionProps {
   updatedAt?: Date;
 }
 
-export interface CashFlowSummary {
-  cashInHand: number;
-  pending: {
-    previousMonths: {
-      toReceive: number;
-      toPay: number;
-    };
-    currentMonth: {
-      toReceive: number;
-      toPay: number;
-      balance: number;
-    };
-  };
-  totalReceipts: number;
-  totalExpenses: number;
-}
-
-export type UpdateTransactionProps = Partial<TransactionProps>;
+export type UpdateTransactionProps = Partial<
+  Omit<TransactionProps, "id" | "userId" | "createdAt" | "updatedAt">
+>;

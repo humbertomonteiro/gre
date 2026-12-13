@@ -1,17 +1,40 @@
 import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { Firestore, getFirestore } from "firebase-admin/firestore";
 
-const existingApp = getApps()[0];
+// O Admin SDK ignora as regras do Firestore por natureza: este módulo
+// só pode rodar no servidor (rota de cron). A trava abaixo impede um
+// import acidental a partir de código de cliente.
+if (typeof window !== "undefined") {
+  throw new Error(
+    "core/infra/firebase-admin/config só pode ser usado no servidor"
+  );
+}
 
-const app =
-  existingApp ??
-  initializeApp({
-    credential: cert({
-      projectId: process.env.FIREBASE_ADMIN_PROJECT_ID,
-      clientEmail: process.env.FIREBASE_ADMIN_CLIENT_EMAIL,
-      // Vercel armazena env vars multilinha com "\n" escapado literalmente.
-      privateKey: process.env.FIREBASE_ADMIN_PRIVATE_KEY?.replace(/\\n/g, "\n"),
-    }),
-  });
+let cachedDb: Firestore | null = null;
 
-export const adminDb = getFirestore(app);
+/**
+ * Inicialização preguiçosa: o app Admin só é criado no primeiro uso.
+ * Inicializar na importação do módulo quebrava o `next build` (a
+ * coleta de dados das rotas importa o módulo sem as variáveis
+ * FIREBASE_ADMIN_* presentes, ex.: no CI).
+ */
+export function getAdminDb(): Firestore {
+  if (cachedDb) return cachedDb;
+
+  const app =
+    getApps()[0] ??
+    initializeApp({
+      credential: cert({
+        projectId: process.env.FIREBASE_ADMIN_PROJECT_ID,
+        clientEmail: process.env.FIREBASE_ADMIN_CLIENT_EMAIL,
+        // Vercel armazena env vars multilinha com "\n" escapado literalmente.
+        privateKey: process.env.FIREBASE_ADMIN_PRIVATE_KEY?.replace(
+          /\\n/g,
+          "\n"
+        ),
+      }),
+    });
+
+  cachedDb = getFirestore(app);
+  return cachedDb;
+}

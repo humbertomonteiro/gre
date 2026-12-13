@@ -5,11 +5,9 @@ import {
   Plus,
   Search,
   Filter,
-  MoreVertical,
   Users,
   Calendar,
   School,
-  Phone,
 } from "lucide-react";
 import { useStudent } from "@/app/contexts/StudentsContext";
 import Link from "next/link";

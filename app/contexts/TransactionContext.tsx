@@ -3,6 +3,7 @@
 import {
   createContext,
   ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -13,7 +14,6 @@ import { Transaction } from "@/core/domain/entities";
 
 interface TransactionsContextType {
   transactions: Transaction[];
-  // summary: CashFlowSummary | null;
   isLoading: boolean;
   reload: () => void;
 }
@@ -24,35 +24,45 @@ const TransactionsContext = createContext<TransactionsContextType | undefined>(
 
 export function TransactionsProvider({ children }: { children: ReactNode }) {
   const { user } = useUser();
+  const userId = user?.id ?? null;
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  // const [summary, setSummary] = useState<CashFlowSummary | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
-  const loadData = async () => {
-    if (!user?.id) return;
-    setIsLoading(true);
+  const loadData = useCallback(async () => {
+    if (!userId) return;
 
     const getTransactions = makeGetTransactionsByUserIdUseCase();
-    // const getSummary = makeGetCashFlowSummaryUseCase();
+    const t = await getTransactions.execute(userId);
 
-    const t = await getTransactions.execute(user.id);
-    // const s = await getSummary.execute(user.id);
-
-    if (t.isSuccess && t.value) setTransactions(t.value as Transaction[]);
-    // if (s.isSuccess && s.value) setSummary(s.value);
-
-    setIsLoading(false);
-  };
+    setTransactions(t.isSuccess && t.value ? t.value : []);
+    setLoadedFor(userId);
+  }, [userId]);
 
   useEffect(() => {
-    loadData();
-  }, [user?.id]);
+    let cancelled = false;
+    (async () => {
+      if (!userId) return;
+      const getTransactions = makeGetTransactionsByUserIdUseCase();
+      const t = await getTransactions.execute(userId);
+      if (cancelled) return;
+      setTransactions(t.isSuccess && t.value ? t.value : []);
+      setLoadedFor(userId);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  // Sem sessão (ou trocando de usuário), nada do usuário anterior aparece;
+  // o carregamento é derivado de "ainda não carregou para este usuário".
+  const isCurrentUserLoaded = userId !== null && loadedFor === userId;
+  const visibleTransactions = isCurrentUserLoaded ? transactions : [];
+  const isLoading = userId !== null && !isCurrentUserLoaded;
 
   return (
     <TransactionsContext.Provider
       value={{
-        transactions,
-        // summary,
+        transactions: visibleTransactions,
         isLoading,
         reload: loadData,
       }}

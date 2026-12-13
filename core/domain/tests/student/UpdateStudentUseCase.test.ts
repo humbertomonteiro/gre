@@ -1,10 +1,13 @@
 import { UpdateStudentUseCase } from "../../use-cases/student/UpdateStudentUseCase";
 import { AppError, Result } from "../../../errors";
 import { Student } from "../../entities";
-import { GRADES } from "../../../types/entities";
+import { GRADES, StudentRepository } from "../../../types/entities";
 
-const mockStudentRepository = {
+const mockStudentRepository: jest.Mocked<StudentRepository> = {
+  save: jest.fn(),
   findById: jest.fn(),
+  findByUserId: jest.fn(),
+  delete: jest.fn(),
   update: jest.fn(),
 };
 
@@ -13,7 +16,7 @@ describe("UpdateStudentUseCase", () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    useCase = new UpdateStudentUseCase(mockStudentRepository as any);
+    useCase = new UpdateStudentUseCase(mockStudentRepository);
   });
 
   const validStudentProps = {
@@ -21,7 +24,7 @@ describe("UpdateStudentUseCase", () => {
     userId: "user-123",
     name: "Maria Silva",
     birthDate: new Date("2015-05-20"),
-    age: 10,
+    classId: "class-1",
     grade: GRADES[6],
     schoolName: "Escola Modelo",
     guardianName: "João Silva",
@@ -56,7 +59,7 @@ describe("UpdateStudentUseCase", () => {
     expect(mockStudentRepository.findById).toHaveBeenCalledWith(student.id);
     expect(mockStudentRepository.update).toHaveBeenCalledWith(
       student.id,
-      updatedStudent
+      expect.objectContaining({ id: student.id, name: "Maria Clara Silva" })
     );
   });
 

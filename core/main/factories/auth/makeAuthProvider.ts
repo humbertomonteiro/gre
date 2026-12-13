@@ -1,10 +1,7 @@
 import { FirebaseAuthProvider } from "../../../infra/firebase/auth/FirebaseAuthProvider";
-import { JWTAuthProvider } from "../../../infra/firebase/auth/JWTAuthProvider";
-import { AuthProvider } from "../../../../core/application/providers/AuthProvider";
+import { AuthProvider } from "../../../application/providers/AuthProvider";
 
+/** A autenticação é sempre o Firebase Auth — sem provedores alternativos. */
 export function makeAuthProvider(): AuthProvider {
-  if (process.env.NEXT_PUBLIC_USE_FIREBASE === "true") {
-    return new FirebaseAuthProvider();
-  }
-  return new JWTAuthProvider();
+  return new FirebaseAuthProvider();
 }

@@ -1,8 +1,12 @@
 import { DeleteTransactionUseCase } from "../../use-cases/transaction/DeleteTransactionUseCase";
 import { Transaction } from "../../entities";
 import { AppError } from "../../../errors";
+import { TransactionRepository } from "../../../types/repositories";
 
-const mockTransactionRepository = {
+const mockTransactionRepository: jest.Mocked<TransactionRepository> = {
+  save: jest.fn(),
+  findByUserId: jest.fn(),
+  update: jest.fn(),
   findById: jest.fn(),
   delete: jest.fn(),
 };
@@ -13,7 +17,7 @@ describe("DeleteTransactionUseCase", () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    useCase = new DeleteTransactionUseCase(mockTransactionRepository as any);
+    useCase = new DeleteTransactionUseCase(mockTransactionRepository);
 
     const transactionResult = Transaction.create({
       id: "tx-1",
@@ -61,7 +65,7 @@ describe("DeleteTransactionUseCase", () => {
     expect(result.isSuccess).toBe(false);
     expect(result.error).toBeInstanceOf(AppError);
     expect(result.error?.message).toBe(
-      "Erro ao tentar deletar transação: Error: Erro no banco de dados"
+      "Erro ao tentar deletar transação: Erro no banco de dados"
     );
   });
 });

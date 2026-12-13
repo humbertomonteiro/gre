@@ -64,6 +64,6 @@ export interface MonthlyPaymentRepository {
     year: number
   ): Promise<MonthlyPayment[]>;
   findOverdueByUser(userId: string): Promise<MonthlyPayment[]>;
-  findByStudent(studentId: string): Promise<MonthlyPayment[]>;
+  findByStudent(studentId: string, userId: string): Promise<MonthlyPayment[]>;
   delete(id: string): Promise<void>;
 }

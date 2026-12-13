@@ -13,7 +13,7 @@ describe("GetStudentsByUserUseCase", () => {
       userId: "user123",
       name: "Maria Silva",
       birthDate: new Date("2010-05-12"),
-      age: 14,
+      classId: "class-1",
       grade: GRADES[2],
       schoolName: "Escola Modelo",
       guardianName: "João Silva",
@@ -37,7 +37,6 @@ describe("GetStudentsByUserUseCase", () => {
       findById: jest.fn(),
       delete: jest.fn(),
       update: jest.fn(),
-      findAll: jest.fn(),
     };
 
     useCase = new GetStudentsByUserIdUseCase(mockStudentRepository);
@@ -57,7 +56,7 @@ describe("GetStudentsByUserUseCase", () => {
   });
 
   it("deve retornar erro se não encontrar estudantes (null)", async () => {
-    mockStudentRepository.findByUserId.mockResolvedValueOnce(null as any);
+    mockStudentRepository.findByUserId.mockResolvedValueOnce(null);
 
     const result = await useCase.execute("user123");
 

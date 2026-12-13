@@ -19,7 +19,7 @@ export default function RelatorioPage() {
 
   useEffect(() => {
     if (id) loadNotes(id);
-  }, [id]);
+  }, [id, loadNotes]);
 
   const today = new Date().toLocaleDateString("pt-BR", {
     day: "2-digit",
@@ -200,7 +200,7 @@ export default function RelatorioPage() {
               </p>
             ) : (
               <div className="space-y-4">
-                {notes.map((note, index) => (
+                {notes.map((note) => (
                   <div
                     key={note.id}
                     className="border-l-2 border-blue-300 pl-4"

@@ -29,20 +29,27 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  const loadNotes = useCallback(async (studentId: string) => {
-    setIsLoading(true);
-    try {
-      const useCase = makeGetNotesByStudentIdUseCase();
-      const result = await useCase.execute(studentId);
-      if (result.isSuccess && result.value) {
-        setNotes(result.value);
-      } else {
+  const loadNotes = useCallback(
+    async (studentId: string) => {
+      if (!user?.id) {
         setNotes([]);
+        return;
       }
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+      setIsLoading(true);
+      try {
+        const useCase = makeGetNotesByStudentIdUseCase();
+        const result = await useCase.execute(studentId, user.id);
+        if (result.isSuccess && result.value) {
+          setNotes(result.value);
+        } else {
+          setNotes([]);
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [user?.id]
+  );
 
   const addNote = async (
     content: string,

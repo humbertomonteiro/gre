@@ -66,11 +66,17 @@ export default function StudentDetailsCard({
   const [noteError, setNoteError] = useState("");
   const [isSavingNote, setIsSavingNote] = useState(false);
 
-  useEffect(() => {
+  // Reset do formulário quando o aluno/modo muda (ajuste durante a
+  // renderização, padrão recomendado pelo React em vez de useEffect).
+  const [prevStudent, setPrevStudent] = useState(student);
+  const [prevMode, setPrevMode] = useState(mode);
+  if (student !== prevStudent || mode !== prevMode) {
+    setPrevStudent(student);
+    setPrevMode(mode);
     setEditedStudent(student.toDTO());
     setIsEditing(mode === "edit");
     setActiveTab("dados");
-  }, [student, mode]);
+  }
 
   useEffect(() => {
     if (isOpen && activeTab === "anotacoes") {
@@ -79,7 +85,7 @@ export default function StudentDetailsCard({
     if (isOpen && activeTab === "pagamentos") {
       loadHistory(student.id);
     }
-  }, [isOpen, activeTab, student.id]);
+  }, [isOpen, activeTab, student.id, loadNotes, loadHistory]);
 
   if (!isOpen) return null;
 

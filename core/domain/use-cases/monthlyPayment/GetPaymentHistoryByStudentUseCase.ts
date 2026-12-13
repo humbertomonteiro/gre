@@ -5,9 +5,12 @@ import { MonthlyPaymentRepository } from "../../../types/entities";
 export class GetPaymentHistoryByStudentUseCase {
   constructor(private readonly repo: MonthlyPaymentRepository) {}
 
-  async execute(studentId: string): Promise<Result<MonthlyPayment[]>> {
+  async execute(
+    studentId: string,
+    userId: string
+  ): Promise<Result<MonthlyPayment[]>> {
     try {
-      const payments = await this.repo.findByStudent(studentId);
+      const payments = await this.repo.findByStudent(studentId, userId);
       const sorted = [...payments].sort((a, b) =>
         a.year !== b.year ? b.year - a.year : b.month - a.month
       );

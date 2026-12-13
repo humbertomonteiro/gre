@@ -2,6 +2,21 @@ import { NextRequest, NextResponse } from "next/server";
 
 const PUBLIC_ROUTES = ["/login", "/register"];
 
+// Rotas de API com autenticação própria (CRON_SECRET validado no
+// handler): o proxy não deve redirecioná-las para o login, pois o
+// chamador (Vercel Cron) não carrega o cookie de sessão.
+const API_ROUTES_WITH_OWN_AUTH = ["/api/cron"];
+
+/**
+ * Proxy (convenção do Next 16, substitui o antigo middleware).
+ *
+ * Isto é apenas conveniência de UX: o cookie `gre-session` é um
+ * marcador de presença sem valor de autenticação. A barreira real de
+ * segurança são as regras do Firestore (owner-only, versionadas em
+ * firestore.rules) combinadas com o guard de sessão no cliente
+ * (UserContext via onAuthStateChanged). Nenhum dado é liberado por
+ * este arquivo.
+ */
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -9,15 +24,22 @@ export function proxy(request: NextRequest) {
     pathname.startsWith(route)
   );
 
-  const token = request.cookies.get("auth-token")?.value;
+  const hasOwnAuth = API_ROUTES_WITH_OWN_AUTH.some((route) =>
+    pathname.startsWith(route)
+  );
+  if (hasOwnAuth) {
+    return NextResponse.next();
+  }
 
-  // Usuário autenticado tentando acessar página pública → redireciona para dashboard
-  if (isPublicRoute && token) {
+  const hasSession = request.cookies.get("gre-session")?.value === "1";
+
+  // Com sessão, páginas públicas redirecionam para o dashboard.
+  if (isPublicRoute && hasSession) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
-  // Usuário não autenticado tentando acessar rota protegida → redireciona para login
-  if (!isPublicRoute && !token) {
+  // Sem sessão, rotas protegidas redirecionam para o login.
+  if (!isPublicRoute && !hasSession) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 

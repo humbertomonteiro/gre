@@ -3,43 +3,50 @@ import { AppError, Result, UserError } from "../../errors";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/**
+ * Perfil do usuário (professor). As credenciais vivem exclusivamente no
+ * Firebase Auth — nenhum dado de senha (nem hash) é guardado aqui ou no
+ * Firestore.
+ */
 export class User {
   private constructor(private props: UserProps) {}
 
   public static create(props: UserProps): Result<User> {
-    const error = this.validate(props);
+    const error = this.validateProps(props);
     if (error) return Result.failure<User>(error);
 
     const now = new Date();
 
+    // Constrói a partir de campos conhecidos: qualquer campo legado
+    // (ex.: passwordHash de documentos antigos) é descartado aqui e
+    // nunca volta a ser persistido.
     const validatedProps: UserProps = {
-      ...props,
+      id: props.id,
+      name: props.name,
+      email: props.email,
       createdAt: props.createdAt ?? now,
       updatedAt: props.updatedAt ?? now,
     };
 
-    const user = new User(validatedProps);
-
-    return Result.success(user);
+    return Result.success(new User(validatedProps));
   }
 
   public update(updates: UpdateUserProps): Result<User> {
-    const updateProps = {
+    const updateProps: UserProps = {
       ...this.props,
       ...updates,
       id: this.props.id,
       updatedAt: new Date(),
     };
 
-    const error = User.validate(updateProps);
-
+    const error = User.validateProps(updateProps);
     if (error) return Result.failure<User>(error);
 
-    const updatedUser = new User(updateProps);
-    return Result.success(updatedUser);
+    return Result.success(new User(updateProps));
   }
 
-  private static validate(props: Partial<UserProps>): AppError | null {
+  /** Valida nome/e-mail sem precisar instanciar a entidade. */
+  public static validateProps(props: Partial<UserProps>): AppError | null {
     if (props.name !== undefined && props.name.trim().length < 3) {
       return new UserError("name", "Nome deve ter pelo menos 3 caracteres");
     }
@@ -60,17 +67,14 @@ export class User {
   get email() {
     return this.props.email;
   }
-  get passwordHash() {
-    return this.props.passwordHash;
-  }
   get createdAt() {
-    return new Date(this.props.createdAt!);
+    return new Date(this.props.createdAt ?? Date.now());
   }
   get updatedAt() {
-    return new Date(this.props.updatedAt!);
+    return new Date(this.props.updatedAt ?? Date.now());
   }
 
-  toDTO() {
+  toDTO(): UserProps {
     return { ...this.props };
   }
 }

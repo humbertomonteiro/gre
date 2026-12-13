@@ -9,7 +9,6 @@ import {
 import {
   TransactionProps,
   UpdateTransactionProps,
-  CashFlowSummary,
 } from "./TransactionTypes";
 import { ClassProps, ClassRepository, UpdateClassProps } from "./classTypes";
 import { NoteProps, NoteRepository } from "./noteTypes";
@@ -32,7 +31,6 @@ export type {
   Grade,
   TransactionProps,
   UpdateTransactionProps,
-  CashFlowSummary,
   ClassProps,
   ClassRepository,
   UpdateClassProps,
