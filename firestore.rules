@@ -159,6 +159,31 @@ service cloud.firestore {
       allow list: if false;
     }
 
+    // Área do Responsável (portal): tokens de link mágico, configurações
+    // de acesso, publicações, auditoria e limites de pedidos vivem só
+    // no servidor (Admin SDK). Nenhum cliente — nem o professor logado —
+    // lê ou escreve essas coleções direto; a gestão passa pelas rotas
+    // /api/portal/admin/* com ID token verificado no servidor.
+    match /portalAccessTokens/{docId} {
+      allow read, write: if false;
+    }
+
+    match /portalSettings/{docId} {
+      allow read, write: if false;
+    }
+
+    match /portalAccessLog/{docId} {
+      allow read, write: if false;
+    }
+
+    match /portalPublications/{docId} {
+      allow read, write: if false;
+    }
+
+    match /portalRateLimits/{docId} {
+      allow read, write: if false;
+    }
+
     // Configuração financeira do professor (multa por atraso): o id
     // do documento é o UID. A multa é percentual (pontos-base
     // inteiros, 0–10000) ou valor fixo em centavos — nunca outro

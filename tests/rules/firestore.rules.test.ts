@@ -37,7 +37,8 @@ beforeAll(async () => {
     firestore: {
       rules: readFileSync("firestore.rules", "utf8"),
       host: "127.0.0.1",
-      port: 8080,
+      // Porta configurável para rodar suítes em paralelo (worktrees).
+      port: Number(process.env.FIRESTORE_EMULATOR_PORT ?? 8080),
     },
   });
 });
@@ -440,5 +441,45 @@ describe("coleções desconhecidas", () => {
       setDoc(doc(db, "colecao-inventada", "doc-1"), { userId: OWNER })
     );
     await assertFails(getDocs(collection(db, "colecao-inventada")));
+  });
+});
+
+describe("Área do Responsável (portal)", () => {
+  const PORTAL_COLLECTIONS = [
+    "portalAccessTokens",
+    "portalSettings",
+    "portalAccessLog",
+    "portalPublications",
+    "portalRateLimits",
+  ] as const;
+
+  it("coleções do portal são inacessíveis ao cliente, mesmo autenticado", async () => {
+    // Semeia documentos como o servidor (Admin SDK) faria.
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      for (const name of PORTAL_COLLECTIONS) {
+        await setDoc(doc(context.firestore(), name, "doc-1"), {
+          userId: OWNER,
+          tokenHash: "hash-de-teste",
+        });
+      }
+    });
+
+    for (const db of [ownerDb(), otherDb()]) {
+      for (const name of PORTAL_COLLECTIONS) {
+        await assertFails(getDoc(doc(db, name, "doc-1")));
+        await assertFails(getDocs(collection(db, name)));
+        await assertFails(setDoc(doc(db, name, "doc-2"), { userId: OWNER }));
+        await assertFails(updateDoc(doc(db, name, "doc-1"), { enabled: true }));
+        await assertFails(deleteDoc(doc(db, name, "doc-1")));
+      }
+    }
+  });
+
+  it("cliente sem login também não acessa o portal", async () => {
+    const db = testEnv.unauthenticatedContext().firestore();
+    for (const name of PORTAL_COLLECTIONS) {
+      await assertFails(getDoc(doc(db, name, "doc-1")));
+      await assertFails(setDoc(doc(db, name, "doc-1"), { enabled: true }));
+    }
   });
 });

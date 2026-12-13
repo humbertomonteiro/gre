@@ -1,0 +1,104 @@
+/**
+ * Tipos compartilhados da Área do Responsável (portal).
+ *
+ * Este arquivo é importado tanto pelo servidor quanto pelas páginas
+ * do portal — por isso contém apenas tipos e constantes simples,
+ * sem nenhuma dependência de Node ou do Firebase.
+ */
+
+/** Nome do cookie de sessão do portal (httpOnly, assinado no servidor). */
+export const PORTAL_SESSION_COOKIE = "gre-portal-session";
+
+/** Validade do link mágico enviado por e-mail. */
+export const PORTAL_TOKEN_TTL_MS = 30 * 60 * 1000;
+
+/** Validade da sessão do portal após abrir o link. */
+export const PORTAL_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+
+/** Limite de pedidos de link por janela (por e-mail e por IP). */
+export const PORTAL_LINK_RATE_LIMIT = 5;
+export const PORTAL_LINK_RATE_WINDOW_MS = 15 * 60 * 1000;
+
+/** Resposta genérica do pedido de link — nunca revela se o e-mail existe. */
+export const PORTAL_GENERIC_LINK_MESSAGE =
+  "Se o e-mail estiver cadastrado, você receberá um link de acesso em alguns instantes. Verifique também a caixa de spam.";
+
+export interface PortalStudentSummary {
+  id: string;
+  name: string;
+  grade: string;
+  className: string | null;
+  classTime: string | null;
+}
+
+export interface PortalContractView {
+  /** Início do atendimento/contrato (data civil). */
+  startDate: string;
+  /** Término do contrato quando houver duração definida; null = vigente/indefinido. */
+  endDate: string | null;
+  /** Status legível: "Vigente", "Vencido", "Rescindido" ou "Indefinido". */
+  statusLabel: string;
+  monthlyPaymentCents: number;
+  paymentDay: number;
+}
+
+export interface PortalPaymentView {
+  id: string;
+  month: number;
+  year: number;
+  dueDate: string;
+  expectedValueCents: number;
+  /** Valor devido hoje (com multa, quando atrasado). */
+  amountDueCents: number;
+  paidValueCents: number | null;
+  paidAtDate: string | null;
+  status: "paid" | "pending" | "overdue";
+  statusLabel: string;
+  daysLate: number;
+}
+
+export interface PortalPublicationView {
+  id: string;
+  kind: "comunicado" | "relatorio";
+  title: string;
+  body: string;
+  publishedAt: string;
+  scopeLabel: string;
+}
+
+export interface PortalStudentDetail {
+  student: PortalStudentSummary;
+  guardianName: string;
+  schoolName: string;
+  contract: PortalContractView;
+  payments: PortalPaymentView[];
+  publications: PortalPublicationView[];
+  /** Totais para o resumo financeiro da família. */
+  totals: {
+    openCents: number;
+    overdueCents: number;
+    paidCents: number;
+  };
+}
+
+export interface PortalSessionView {
+  guardianEmail: string;
+  students: PortalStudentSummary[];
+}
+
+export interface PortalAdminStatus {
+  enabled: boolean;
+  guardianEmail: string | null;
+  lastAccessAt: string | null;
+  recentAccess: Array<{ action: string; at: string }>;
+}
+
+export interface PortalAdminPublication {
+  id: string;
+  kind: "comunicado" | "relatorio";
+  title: string;
+  body: string;
+  publishedAt: string;
+  studentId: string | null;
+  classId: string | null;
+}
