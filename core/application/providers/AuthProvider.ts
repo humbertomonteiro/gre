@@ -20,6 +20,8 @@ export interface AuthProvider {
   ): () => void;
   /** Envia o e-mail de redefinição de senha (sem revelar se o e-mail existe). */
   sendPasswordReset(email: string): Promise<void>;
+  /** ID token da sessão atual, para chamar rotas de API autenticadas. */
+  getIdToken(): Promise<string | null>;
   /** Apaga a conta recém-criada (limpeza quando o cadastro falha no meio). */
   deleteCurrentUser(): Promise<void>;
 }

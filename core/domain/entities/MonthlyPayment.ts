@@ -8,6 +8,8 @@ import {
 import {
   MonthlyPaymentProps,
   PaymentStatus,
+  ReminderChannel,
+  ReminderChannelLog,
   ReminderType,
   UpdatePaymentInput,
 } from "../../types/entities/monthlyPaymentTypes";
@@ -146,14 +148,24 @@ export class MonthlyPayment {
     return this.props.expectedValue;
   }
 
+  /** Registro de envios de um canal (WhatsApp = campos na raiz; e-mail = `reminders.email`). */
+  public channelLog(channel: ReminderChannel): ReminderChannelLog {
+    if (channel === "email") return this.props.reminders?.email ?? {};
+    return this.props.reminders ?? {};
+  }
+
   /**
-   * Determina se (e qual) lembrete de WhatsApp deve ser enviado hoje,
-   * evitando reenvio no mesmo dia via `reminders`.
+   * Determina se (e qual) lembrete deve ser enviado hoje num canal,
+   * evitando reenvio no mesmo dia via `reminders`. Os canais são
+   * independentes: o registro do WhatsApp não bloqueia o do e-mail.
    */
-  public determineReminderType(now: Date = new Date()): ReminderType | null {
+  public determineReminderType(
+    now: Date = new Date(),
+    channel: ReminderChannel = "whatsapp"
+  ): ReminderType | null {
     if (this.props.status === "paid") return null;
 
-    const reminders = this.props.reminders;
+    const reminders = this.channelLog(channel);
 
     if (
       isSameDay(now, subDays(this.dueDate, 2)) &&

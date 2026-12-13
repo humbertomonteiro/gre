@@ -78,4 +78,60 @@ describe("Student Entity", () => {
     expect(result.error).toBeInstanceOf(StudentError);
     expect((result.error as StudentError).field).toBe("userId");
   });
+
+  describe("e-mail do responsável", () => {
+    it("aceita e-mail válido e normaliza (trim + minúsculas)", () => {
+      const result = Student.create({
+        ...validStudentProps,
+        guardianEmail: "  Maria.Silva@Exemplo.COM ",
+      });
+
+      expect(result.isSuccess).toBe(true);
+      expect(result.value?.guardianEmail).toBe("maria.silva@exemplo.com");
+    });
+
+    it("aluno sem e-mail continua válido (campo opcional)", () => {
+      const result = Student.create(validStudentProps);
+
+      expect(result.isSuccess).toBe(true);
+      expect(result.value?.guardianEmail).toBeNull();
+      expect(result.value?.canReceiveGuardianEmail()).toBe(false);
+    });
+
+    it("rejeita e-mail com formato inválido", () => {
+      const result = Student.create({
+        ...validStudentProps,
+        guardianEmail: "maria@sem-dominio",
+      });
+
+      expect(result.isSuccess).toBe(false);
+      expect((result.error as StudentError).field).toBe("guardianEmail");
+    });
+
+    it("só pode receber e-mail com endereço válido E consentimento", () => {
+      const comConsentimento = Student.create({
+        ...validStudentProps,
+        guardianEmail: "maria@exemplo.com",
+        guardianEmailConsent: {
+          granted: true,
+          at: new Date("2026-12-13T10:00:00Z"),
+          source: "cadastro",
+        },
+      }).value!;
+      expect(comConsentimento.canReceiveGuardianEmail()).toBe(true);
+
+      const semConsentimento = Student.create({
+        ...validStudentProps,
+        guardianEmail: "maria@exemplo.com",
+      }).value!;
+      expect(semConsentimento.canReceiveGuardianEmail()).toBe(false);
+
+      const revogado = Student.create({
+        ...validStudentProps,
+        guardianEmail: "maria@exemplo.com",
+        guardianEmailConsent: { granted: false },
+      }).value!;
+      expect(revogado.canReceiveGuardianEmail()).toBe(false);
+    });
+  });
 });

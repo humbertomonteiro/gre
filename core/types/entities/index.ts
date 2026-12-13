@@ -6,6 +6,7 @@ import {
   GuardianWhatsappConsent,
   GRADES,
   Grade,
+  GuardianEmailConsent,
 } from "./studentTypes";
 import {
   TransactionProps,
@@ -20,6 +21,8 @@ import {
   UpdatePaymentInput,
   MonthlyPaymentRepository,
   PaymentReminderLog,
+  ReminderChannelLog,
+  ReminderChannel,
   ReminderType,
 } from "./monthlyPaymentTypes";
 
@@ -31,6 +34,7 @@ export type {
   StudentRepository,
   GuardianWhatsappConsent,
   Grade,
+  GuardianEmailConsent,
   TransactionProps,
   UpdateTransactionProps,
   ClassProps,
@@ -44,6 +48,8 @@ export type {
   UpdatePaymentInput,
   MonthlyPaymentRepository,
   PaymentReminderLog,
+  ReminderChannelLog,
+  ReminderChannel,
   ReminderType,
 };
 

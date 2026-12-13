@@ -15,6 +15,7 @@ export class Student {
 
       const validatedProps: StudentProps = {
         ...props,
+        guardianEmail: Student.normalizeGuardianEmail(props.guardianEmail),
         createdAt: props.createdAt ?? now,
         updatedAt: props.updatedAt ?? now,
       };
@@ -51,6 +52,11 @@ export class Student {
       const updatedProps: StudentProps = {
         ...this.props,
         ...updates,
+        guardianEmail: Student.normalizeGuardianEmail(
+          updates.guardianEmail !== undefined
+            ? updates.guardianEmail
+            : this.props.guardianEmail
+        ),
         // Identidade e dono nunca mudam numa atualização.
         id: this.props.id,
         userId: this.props.userId,
@@ -95,6 +101,8 @@ export class Student {
       this.validateDates();
       this.validateHealthProfile();
       this.validateGuardian();
+      this.validateGuardianEmail();
+      this.validateGuardianEmailConsent();
       this.validateWhatsappConsent();
       this.validateSchool();
       this.validateAddress();
@@ -256,6 +264,65 @@ export class Student {
       );
   }
 
+  /** E-mail do responsável é opcional; quando informado, o formato é validado. */
+  private validateGuardianEmail(): void {
+    const { guardianEmail } = this.props;
+    if (!guardianEmail?.trim()) return;
+
+    if (!Student.isValidEmail(guardianEmail))
+      throw new StudentError(
+        "guardianEmail",
+        "O e-mail do responsável é inválido."
+      );
+  }
+
+  private validateGuardianEmailConsent(): void {
+    const { guardianEmailConsent } = this.props;
+    if (!guardianEmailConsent) return;
+
+    if (typeof guardianEmailConsent.granted !== "boolean")
+      throw new StudentError(
+        "guardianEmailConsent",
+        "O consentimento de e-mail deve indicar se foi concedido."
+      );
+
+    const { at } = guardianEmailConsent;
+    if (at !== undefined && !(at instanceof Date) && Number.isNaN(Date.parse(String(at))))
+      throw new StudentError(
+        "guardianEmailConsent",
+        "A data do consentimento de e-mail é inválida."
+      );
+  }
+
+  /** Validação de formato de e-mail (suficiente para cadastro; a entrega é confirmada no envio). */
+  public static isValidEmail(email: string): boolean {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
+  }
+
+  private static normalizeGuardianEmail(
+    email?: string | null
+  ): string | null {
+    if (!email?.trim()) return null;
+    return email.trim().toLowerCase();
+  }
+
+  /**
+   * O responsável pode receber avisos/cobranças por e-mail? Exige
+   * e-mail válido cadastrado E consentimento registrado (LGPD).
+   */
+  public canReceiveGuardianEmail(): boolean {
+    return Boolean(
+      this.props.guardianEmail &&
+        Student.isValidEmail(this.props.guardianEmail) &&
+        this.props.guardianEmailConsent?.granted
+    );
+  }
+
+  /** LGPD: o responsável autorizou receber e-mails? (sem exigir e-mail cadastrado) */
+  public hasEmailConsent(): boolean {
+    return this.props.guardianEmailConsent?.granted === true;
+  }
+
   private validateWhatsappConsent(): void {
     const { guardianWhatsappConsent } = this.props;
     if (guardianWhatsappConsent == null) return;
@@ -345,6 +412,12 @@ export class Student {
   }
   get phone() {
     return this.props.phone;
+  }
+  get guardianEmail() {
+    return this.props.guardianEmail;
+  }
+  get guardianEmailConsent() {
+    return this.props.guardianEmailConsent;
   }
   get guardianWhatsappConsent() {
     return this.props.guardianWhatsappConsent;

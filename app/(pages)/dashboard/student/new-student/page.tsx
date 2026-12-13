@@ -10,6 +10,7 @@ import {
   Calendar,
   School,
   Phone,
+  Mail,
   DollarSign,
   MapPin,
 } from "lucide-react";
@@ -32,6 +33,8 @@ export default function NewStudentPage() {
     schoolName: "",
     guardianName: "",
     phone: "",
+    guardianEmail: "",
+    guardianEmailConsent: false,
     classId: "",
     monthlyPayment: "",
     paymentDay: "1",
@@ -76,6 +79,10 @@ export default function NewStudentPage() {
         schoolName: formData.schoolName,
         guardianName: formData.guardianName,
         phone: formData.phone,
+        guardianEmail: formData.guardianEmail.trim() || null,
+        guardianEmailConsent: formData.guardianEmailConsent
+          ? { granted: true, at: new Date(), source: "cadastro" }
+          : { granted: false },
         guardianWhatsappConsent: whatsappConsent
           ? {
               granted: true,
@@ -112,6 +119,10 @@ export default function NewStudentPage() {
       ...prev,
       [field]: value,
     }));
+  };
+
+  const handleConsentChange = (checked: boolean) => {
+    setFormData((prev) => ({ ...prev, guardianEmailConsent: checked }));
   };
 
   return (
@@ -285,6 +296,39 @@ export default function NewStudentPage() {
                     disabled={isLoading}
                   />
                 </div>
+              </div>
+
+              {/* E-mail do Responsável */}
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-2">
+                  E-mail do Responsável
+                </label>
+                <div className="relative">
+                  <Mail className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
+                  <input
+                    type="email"
+                    value={formData.guardianEmail}
+                    onChange={(e) =>
+                      handleChange("guardianEmail", e.target.value)
+                    }
+                    placeholder="responsavel@exemplo.com"
+                    className="w-full pl-10 pr-4 py-3 border text-gray-700 border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition"
+                    disabled={isLoading}
+                  />
+                </div>
+                <label className="flex items-start gap-2 mt-3 text-sm text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={formData.guardianEmailConsent}
+                    onChange={(e) => handleConsentChange(e.target.checked)}
+                    disabled={isLoading || !formData.guardianEmail.trim()}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    Responsável autorizou receber avisos e cobranças por
+                    e-mail
+                  </span>
+                </label>
               </div>
 
               {/* Endereço */}

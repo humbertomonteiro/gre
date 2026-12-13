@@ -13,8 +13,12 @@ export const dynamic = "force-dynamic";
 /**
  * Robô diário (Vercel Cron): garante o registro de mensalidade do mês
  * corrente para todo aluno, transiciona pendente→atrasado quando vence, e
- * dispara os lembretes de WhatsApp (2 dias antes, no dia, e diariamente
- * enquanto atrasado).
+ * dispara os lembretes ao responsável por WhatsApp e e-mail (2 dias
+ * antes, no dia, e diariamente enquanto atrasado; cada canal com seu
+ * próprio registro de envio). O e-mail exige endereço cadastrado e
+ * consentimento registrado do responsável. A rota exige o header
+ * `Authorization: Bearer <CRON_SECRET>` e roda com o Firebase Admin
+ * SDK (somente servidor).
  */
 export async function GET(request: Request) {
   // Fail-closed: sem CRON_SECRET configurado, a rota nunca executa
@@ -45,8 +49,12 @@ export async function GET(request: Request) {
 
   let usersProcessed = 0;
   let remindersSent = 0;
+  let emailRemindersSent = 0;
   let remindersSkipped = 0;
+  // Motivos agregados por canal ("whatsapp:sem-consentimento" etc.)
+  // e detalhe legível de cada lembrete pulado.
   const skipReasons: Record<string, number> = {};
+  const skippedDetails: string[] = [];
   const errors: string[] = [];
 
   for (const [userId, students] of studentsByUser) {
@@ -82,9 +90,14 @@ export async function GET(request: Request) {
       }
 
       remindersSent += sendResult.value?.sent ?? 0;
+      emailRemindersSent += sendResult.value?.emailSent ?? 0;
       for (const skip of sendResult.value?.skipped ?? []) {
         remindersSkipped++;
-        skipReasons[skip.reason] = (skipReasons[skip.reason] ?? 0) + 1;
+        const key = `${skip.channel}:${skip.reason}`;
+        skipReasons[key] = (skipReasons[key] ?? 0) + 1;
+        skippedDetails.push(
+          `${skip.channel} payment=${skip.paymentId} student=${skip.studentId}: ${skip.reason}`
+        );
       }
       usersProcessed++;
     } catch (e) {
@@ -97,8 +110,10 @@ export async function GET(request: Request) {
     ok: true,
     usersProcessed,
     remindersSent,
+    emailRemindersSent,
     remindersSkipped,
     skipReasons,
+    skippedDetails,
     errors,
   });
 }

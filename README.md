@@ -55,18 +55,62 @@ Para o cron de lembretes (servidor), são necessárias ainda:
 cron) e, opcionalmente, `WHATSAPP_PROVIDER` (vazio = provedor de
 console, sem envio real) e `WHATSAPP_DEBUG_LOG` (só depuração local).
 
+Para os e-mails ao responsável: `EMAIL_PROVIDER` (vazio = console, sem
+envio real; `resend` = envio real), `RESEND_API_KEY`, `EMAIL_FROM`
+(remetente, ex.: `GRE Formando Futuros <avisos@seudominio.com.br>`) e,
+opcionalmente, `EMAIL_DEBUG_LOG` (só depuração local).
+
 ## Lembretes de pagamento (cron)
 
 Um robô diário (`app/api/cron/payment-reminders`, agendado em
 `vercel.json` para 12:00 UTC) garante o registro de mensalidade do mês
 para cada aluno, marca como atrasado quem passou do vencimento (com
-multa de R$ 20 por mês corrido em aberto) e envia lembretes de
-WhatsApp ao responsável: 2 dias antes, no dia do vencimento e
-diariamente enquanto atrasado (sem repetir no mesmo dia). A rota exige
-o header `Authorization: Bearer <CRON_SECRET>` e roda com o Firebase
-Admin SDK (somente servidor). Enquanto nenhum provedor real de
-WhatsApp estiver configurado, as mensagens apenas são registradas no
-log do servidor, com o telefone mascarado.
+multa de R$ 20 por mês corrido em aberto) e envia lembretes ao
+responsável: 2 dias antes, no dia do vencimento e diariamente enquanto
+atrasado (sem repetir no mesmo dia). A rota exige o header
+`Authorization: Bearer <CRON_SECRET>` e roda com o Firebase Admin SDK
+(somente servidor). Enquanto nenhum provedor real de WhatsApp estiver
+configurado, as mensagens apenas são registradas no log do servidor,
+com o telefone mascarado.
+
+## E-mails ao responsável
+
+Os lembretes de cobrança também vão por e-mail, nos mesmos três
+momentos, com registro de envio **por canal** (WhatsApp e e-mail são
+independentes: a falha em um não bloqueia o outro, e cada um tem seu
+próprio controle de reenvio). O e-mail só é enviado se o aluno tiver
+**e-mail do responsável cadastrado** e o **consentimento** dele
+registrado (checkbox no cadastro/edição do aluno, com data/hora — sem
+consentimento, nada é enviado e o motivo fica no retorno do cron).
+
+Além dos lembretes automáticos, o professor pode enviar um **aviso
+avulso** (reunião, mudança de horário, comunicado) pela tela do aluno
+("Enviar aviso por e-mail"). O envio passa por uma rota de API
+autenticada com o ID token do Firebase Auth, verificada no servidor.
+
+### Configurar o Resend (envio real)
+
+Sem as variáveis abaixo, nenhum e-mail real é enviado (o provedor de
+console só registra no log, com o destinatário mascarado).
+
+1. Crie uma conta em [resend.com](https://resend.com) e gere uma API
+   key (começa com `re_`).
+2. Verifique um domínio próprio no Resend (Domains → Add Domain) e
+   publique os registros DNS que ele indicar (SPF e DKIM) — isso evita
+   que os e-mails caiam em spam. Para testar sem domínio, o Resend
+   permite enviar do domínio de teste `onboarding@resend.dev`, mas só
+   para o e-mail da sua própria conta.
+3. Na Vercel (Settings → Environment Variables), configure:
+   `EMAIL_PROVIDER=resend`, `RESEND_API_KEY=<sua chave>` e
+   `EMAIL_FROM=GRE Formando Futuros <avisos@seudominio.com.br>`
+   (o domínio precisa ser o verificado no passo 2).
+4. Faça um novo deploy e teste com um aluno de teste (e-mail seu +
+   consentimento marcado) antes de usar com responsáveis reais.
+
+Descadastro: todo e-mail traz a instrução de responder pedindo a
+remoção. Nesta etapa o opt-out é manual — ao receber o pedido,
+desmarque o consentimento no cadastro do aluno (a data da revogação
+fica registrada).
 
 Os lembretes só são enviados para responsáveis com consentimento
 registrado no cadastro do aluno ("Responsável autorizou receber

@@ -2,6 +2,7 @@ import { SendPaymentRemindersUseCase } from "../../use-cases/monthlyPayment/Send
 import { MonthlyPayment, Student } from "../../entities";
 import { GRADES, MonthlyPaymentRepository } from "../../../types/entities";
 import { WhatsAppProvider } from "../../../application/providers/WhatsAppProvider";
+import { EmailProvider } from "../../../application/providers/EmailProvider";
 import {
   WhatsAppChannelResolution,
   WhatsAppChannelResolver,
@@ -62,6 +63,19 @@ const mockRepo: jest.Mocked<MonthlyPaymentRepository> = {
 
 const mockWhatsApp: jest.Mocked<WhatsAppProvider> = {
   sendMessage: jest.fn(),
+};
+
+const mockEmail: jest.Mocked<EmailProvider> = {
+  sendEmail: jest.fn(),
+};
+
+const WITH_EMAIL_CONSENT = {
+  guardianEmail: "responsavel@exemplo.com",
+  guardianEmailConsent: {
+    granted: true,
+    at: new Date("2026-01-01T10:00:00Z"),
+    source: "cadastro",
+  },
 };
 
 const okResolver: WhatsAppChannelResolver = {
@@ -133,7 +147,12 @@ describe("SendPaymentRemindersUseCase", () => {
     expect(result.isSuccess).toBe(true);
     expect(result.value?.sent).toBe(0);
     expect(result.value?.skipped).toEqual([
-      { paymentId: "p1", studentId: "s1", reason: "aluno-nao-encontrado" },
+      {
+        paymentId: "p1",
+        studentId: "s1",
+        channel: "whatsapp",
+        reason: "aluno-nao-encontrado",
+      },
     ]);
     expect(mockWhatsApp.sendMessage).not.toHaveBeenCalled();
     expect(mockRepo.update).not.toHaveBeenCalled();
@@ -150,7 +169,12 @@ describe("SendPaymentRemindersUseCase", () => {
     expect(result.isSuccess).toBe(true);
     expect(result.value?.sent).toBe(0);
     expect(result.value?.skipped).toEqual([
-      { paymentId: "p1", studentId: "s1", reason: "sem-consentimento" },
+      {
+        paymentId: "p1",
+        studentId: "s1",
+        channel: "whatsapp",
+        reason: "sem-consentimento",
+      },
     ]);
     expect(mockWhatsApp.sendMessage).not.toHaveBeenCalled();
     expect(mockRepo.update).not.toHaveBeenCalled();
@@ -181,7 +205,12 @@ describe("SendPaymentRemindersUseCase", () => {
 
     expect(result.value?.sent).toBe(0);
     expect(result.value?.skipped).toEqual([
-      { paymentId: "p1", studentId: "s1", reason: "telefone-invalido" },
+      {
+        paymentId: "p1",
+        studentId: "s1",
+        channel: "whatsapp",
+        reason: "telefone-invalido",
+      },
     ]);
     expect(mockWhatsApp.sendMessage).not.toHaveBeenCalled();
     expect(mockRepo.update).not.toHaveBeenCalled();
@@ -203,7 +232,12 @@ describe("SendPaymentRemindersUseCase", () => {
 
     expect(result.value?.sent).toBe(0);
     expect(result.value?.skipped).toEqual([
-      { paymentId: "p1", studentId: "s1", reason: "whatsapp-desativado" },
+      {
+        paymentId: "p1",
+        studentId: "s1",
+        channel: "whatsapp",
+        reason: "whatsapp-desativado",
+      },
     ]);
     expect(mockWhatsApp.sendMessage).not.toHaveBeenCalled();
     expect(mockRepo.update).not.toHaveBeenCalled();
@@ -236,5 +270,290 @@ describe("SendPaymentRemindersUseCase", () => {
     expect(result.value?.sent).toBe(0);
     expect(result.value?.skipped[0].reason).toContain("falha-provedor");
     expect(mockRepo.update).not.toHaveBeenCalled();
+  });
+
+  describe("canal e-mail", () => {
+    it("envia por e-mail com consentimento e registra por canal", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment();
+      const student = makeStudent("s1", WITH_EMAIL_CONSENT);
+      mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
+      mockEmail.sendEmail.mockResolvedValue({ success: true, id: "msg-1" });
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute(
+        [payment],
+        new Map([["s1", student]]),
+        now
+      );
+
+      expect(result.isSuccess).toBe(true);
+      expect(result.value?.sent).toBe(1);
+      expect(result.value?.emailSent).toBe(1);
+      expect(mockEmail.sendEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: "responsavel@exemplo.com",
+          subject: expect.stringContaining("em atraso"),
+        })
+      );
+      expect(mockRepo.update).toHaveBeenCalledWith("p1", {
+        reminders: {
+          lastOverdueReminderDate: "2026-03-15",
+          email: { lastOverdueReminderDate: "2026-03-15" },
+        },
+      });
+    });
+
+    it("sem consentimento: não envia e-mail, registra o motivo e não marca envio", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment();
+      const student = makeStudent("s1", {
+        guardianEmail: "responsavel@exemplo.com",
+      });
+      mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute(
+        [payment],
+        new Map([["s1", student]]),
+        now
+      );
+
+      expect(result.value?.emailSent).toBe(0);
+      expect(mockEmail.sendEmail).not.toHaveBeenCalled();
+      expect(result.value?.skipped).toContainEqual({
+        paymentId: "p1",
+        studentId: "s1",
+        channel: "email",
+        reason: "sem-consentimento-email",
+      });
+      // WhatsApp continua e só ele é marcado.
+      expect(mockRepo.update).toHaveBeenCalledWith("p1", {
+        reminders: { lastOverdueReminderDate: "2026-03-15" },
+      });
+    });
+
+    it("sem e-mail cadastrado: registra o motivo e não envia", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment();
+      const student = makeStudent("s1");
+      mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute(
+        [payment],
+        new Map([["s1", student]]),
+        now
+      );
+
+      expect(mockEmail.sendEmail).not.toHaveBeenCalled();
+      expect(result.value?.skipped).toContainEqual({
+        paymentId: "p1",
+        studentId: "s1",
+        channel: "email",
+        reason: "sem-email-responsavel",
+      });
+    });
+
+    it("sem consentimento de WhatsApp não impede o e-mail", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment();
+      const student = makeStudent("s1", {
+        ...WITH_EMAIL_CONSENT,
+        guardianWhatsappConsent: null,
+      });
+      mockEmail.sendEmail.mockResolvedValue({ success: true });
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute(
+        [payment],
+        new Map([["s1", student]]),
+        now
+      );
+
+      expect(result.value?.sent).toBe(0);
+      expect(result.value?.emailSent).toBe(1);
+      expect(mockWhatsApp.sendMessage).not.toHaveBeenCalled();
+      expect(result.value?.skipped).toContainEqual({
+        paymentId: "p1",
+        studentId: "s1",
+        channel: "whatsapp",
+        reason: "sem-consentimento",
+      });
+      // Só o e-mail é marcado como enviado.
+      expect(mockRepo.update).toHaveBeenCalledWith("p1", {
+        reminders: { email: { lastOverdueReminderDate: "2026-03-15" } },
+      });
+    });
+
+    it("sem nenhum consentimento: nenhum canal envia e os dois motivos são registrados", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment();
+      const student = makeStudent("s1", {
+        guardianWhatsappConsent: null,
+        guardianEmail: "responsavel@exemplo.com",
+      });
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute(
+        [payment],
+        new Map([["s1", student]]),
+        now
+      );
+
+      expect(result.value?.sent).toBe(0);
+      expect(result.value?.emailSent).toBe(0);
+      expect(mockWhatsApp.sendMessage).not.toHaveBeenCalled();
+      expect(mockEmail.sendEmail).not.toHaveBeenCalled();
+      expect(result.value?.skipped).toEqual([
+        {
+          paymentId: "p1",
+          studentId: "s1",
+          channel: "whatsapp",
+          reason: "sem-consentimento",
+        },
+        {
+          paymentId: "p1",
+          studentId: "s1",
+          channel: "email",
+          reason: "sem-consentimento-email",
+        },
+      ]);
+      expect(mockRepo.update).not.toHaveBeenCalled();
+    });
+
+    it("aluno não encontrado registra o motivo nos dois canais", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment();
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute([payment], new Map(), now);
+
+      expect(result.value?.skipped).toEqual([
+        {
+          paymentId: "p1",
+          studentId: "s1",
+          channel: "whatsapp",
+          reason: "aluno-nao-encontrado",
+        },
+        {
+          paymentId: "p1",
+          studentId: "s1",
+          channel: "email",
+          reason: "aluno-nao-encontrado",
+        },
+      ]);
+      expect(mockRepo.update).not.toHaveBeenCalled();
+    });
+
+    it("falha no WhatsApp não impede o e-mail (e vice-versa)", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment();
+      const student = makeStudent("s1", WITH_EMAIL_CONSENT);
+      mockWhatsApp.sendMessage.mockResolvedValue({
+        success: false,
+        error: "provedor fora do ar",
+      });
+      mockEmail.sendEmail.mockResolvedValue({ success: true });
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute(
+        [payment],
+        new Map([["s1", student]]),
+        now
+      );
+
+      expect(result.value?.sent).toBe(0);
+      expect(result.value?.emailSent).toBe(1);
+      // Só o e-mail é marcado como enviado; o WhatsApp pode tentar de novo.
+      expect(mockRepo.update).toHaveBeenCalledWith("p1", {
+        reminders: { email: { lastOverdueReminderDate: "2026-03-15" } },
+      });
+    });
+
+    it("falha no e-mail não marca o canal e não afeta o WhatsApp", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment();
+      const student = makeStudent("s1", WITH_EMAIL_CONSENT);
+      mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
+      mockEmail.sendEmail.mockResolvedValue({
+        success: false,
+        error: "Resend respondeu 422",
+      });
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute(
+        [payment],
+        new Map([["s1", student]]),
+        now
+      );
+
+      expect(result.value?.sent).toBe(1);
+      expect(result.value?.emailSent).toBe(0);
+      expect(mockRepo.update).toHaveBeenCalledWith("p1", {
+        reminders: { lastOverdueReminderDate: "2026-03-15" },
+      });
+    });
+
+    it("não reenvia e-mail no mesmo dia, mas o WhatsApp pendente ainda sai", async () => {
+      const now = new Date(2026, 2, 15);
+      const payment = makeOverduePayment({
+        reminders: { email: { lastOverdueReminderDate: "2026-03-15" } },
+      });
+      const student = makeStudent("s1", WITH_EMAIL_CONSENT);
+      mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
+
+      const useCase = new SendPaymentRemindersUseCase(
+        mockRepo,
+        okResolver,
+        mockEmail
+      );
+      const result = await useCase.execute(
+        [payment],
+        new Map([["s1", student]]),
+        now
+      );
+
+      expect(mockEmail.sendEmail).not.toHaveBeenCalled();
+      expect(result.value?.sent).toBe(1);
+      expect(mockRepo.update).toHaveBeenCalledWith("p1", {
+        reminders: {
+          lastOverdueReminderDate: "2026-03-15",
+          email: { lastOverdueReminderDate: "2026-03-15" },
+        },
+      });
+    });
   });
 });

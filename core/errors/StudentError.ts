@@ -13,6 +13,8 @@ export type StudentErrorFild =
   | "schoolName"
   | "address"
   | "cognitiveDifficulty"
+  | "guardianEmail"
+  | "guardianEmailConsent"
   | "guardianWhatsappConsent"
   | "userId";
 

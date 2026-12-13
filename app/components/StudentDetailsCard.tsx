@@ -7,6 +7,8 @@ import {
   Edit,
   School,
   Phone,
+  Mail,
+  Send,
   Users,
   Calendar,
   FileText,
@@ -24,6 +26,7 @@ import { useNotes } from "../contexts/NotesContext";
 import { usePaymentHistory } from "../contexts/usePaymentHistory";
 import { STATUS_CONFIG } from "./paymentStatusConfig";
 import { makeUpdateStudentUseCase } from "@/core/main/factories/student/makeUpdateStudentUseCase";
+import { makeAuthProvider } from "@/core/main/factories/auth/makeAuthProvider";
 import { useRouter } from "next/navigation";
 
 type Tab = "dados" | "anotacoes" | "pagamentos";
@@ -66,6 +69,12 @@ export default function StudentDetailsCard({
   const [noteError, setNoteError] = useState("");
   const [isSavingNote, setIsSavingNote] = useState(false);
 
+  // Aviso por e-mail (envio manual)
+  const [noticeSubject, setNoticeSubject] = useState("");
+  const [noticeBody, setNoticeBody] = useState("");
+  const [noticeFeedback, setNoticeFeedback] = useState("");
+  const [isSendingNotice, setIsSendingNotice] = useState(false);
+
   // Reset do formulário quando o aluno/modo muda (ajuste durante a
   // renderização, padrão recomendado pelo React em vez de useEffect).
   const [prevStudent, setPrevStudent] = useState(student);
@@ -76,6 +85,9 @@ export default function StudentDetailsCard({
     setEditedStudent(student.toDTO());
     setIsEditing(mode === "edit");
     setActiveTab("dados");
+    setNoticeSubject("");
+    setNoticeBody("");
+    setNoticeFeedback("");
   }
 
   useEffect(() => {
@@ -144,6 +156,50 @@ export default function StudentDetailsCard({
 
   const handleRemoveNote = async (id: string) => {
     await removeNote(id);
+  };
+
+  const handleSendNotice = async () => {
+    if (!noticeSubject.trim() || !noticeBody.trim()) {
+      setNoticeFeedback("Preencha o assunto e a mensagem do aviso.");
+      return;
+    }
+    setIsSendingNotice(true);
+    setNoticeFeedback("");
+    try {
+      const idToken = await makeAuthProvider().getIdToken();
+      if (!idToken) {
+        setNoticeFeedback("Sessão expirada. Faça login novamente.");
+        return;
+      }
+      const response = await fetch(
+        `/api/students/${student.id}/guardian-email`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            subject: noticeSubject.trim(),
+            body: noticeBody.trim(),
+          }),
+        }
+      );
+      const data = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        setNoticeFeedback(data?.error ?? "Não foi possível enviar o aviso.");
+        return;
+      }
+      setNoticeSubject("");
+      setNoticeBody("");
+      setNoticeFeedback("Aviso enviado por e-mail.");
+    } catch {
+      setNoticeFeedback("Falha de conexão ao enviar o aviso.");
+    } finally {
+      setIsSendingNotice(false);
+    }
   };
 
   const formatCurrency = (value: number) =>
@@ -306,6 +362,35 @@ export default function StudentDetailsCard({
                 }
               />
               <Field2
+                label="E-mail do Responsável"
+                value={editedStudent.guardianEmail ?? ""}
+                onChange={(v) =>
+                  setEditedStudent({
+                    ...editedStudent,
+                    guardianEmail: v || null,
+                  })
+                }
+              />
+              <label className="flex items-start gap-2 text-sm text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editedStudent.guardianEmailConsent?.granted)}
+                  onChange={(e) =>
+                    setEditedStudent({
+                      ...editedStudent,
+                      guardianEmailConsent: e.target.checked
+                        ? { granted: true, at: new Date(), source: "edicao" }
+                        : { granted: false, at: new Date(), source: "edicao" },
+                    })
+                  }
+                  disabled={!editedStudent.guardianEmail?.trim()}
+                  className="mt-0.5"
+                />
+                <span>
+                  Responsável autorizou receber avisos e cobranças por e-mail
+                </span>
+              </label>
+              <Field2
                 label="Escola"
                 value={editedStudent.schoolName}
                 onChange={(v) =>
@@ -433,6 +518,20 @@ export default function StudentDetailsCard({
                 <InfoRow icon={Users} label="Responsável" value={student.guardianName} />
                 <InfoRow icon={Phone} label="Telefone" value={student.phone} />
                 <InfoRow
+                  icon={Mail}
+                  label="E-mail do responsável"
+                  value={student.guardianEmail ?? "Não cadastrado"}
+                />
+                <InfoRow
+                  icon={Mail}
+                  label="Avisos por e-mail"
+                  value={
+                    student.hasEmailConsent()
+                      ? "Autorizado pelo responsável"
+                      : "Sem autorização registrada"
+                  }
+                />
+                <InfoRow
                   icon={Phone}
                   label="Lembretes por WhatsApp"
                   value={
@@ -472,6 +571,49 @@ export default function StudentDetailsCard({
                   value={`Todo dia ${student.paymentDay}`}
                 />
               </div>
+
+              {student.canReceiveGuardianEmail() ? (
+                <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-3">
+                  <p className="text-sm font-medium text-slate-700">
+                    Enviar aviso por e-mail ao responsável
+                  </p>
+                  <input
+                    type="text"
+                    value={noticeSubject}
+                    onChange={(e) => setNoticeSubject(e.target.value)}
+                    placeholder="Assunto do aviso"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-gray-700 text-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-400"
+                  />
+                  <textarea
+                    rows={4}
+                    value={noticeBody}
+                    onChange={(e) => setNoticeBody(e.target.value)}
+                    placeholder="Escreva o aviso (ex.: reunião, mudança de horário, comunicado)..."
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-gray-700 text-sm resize-none focus:ring-2 focus:ring-blue-400 focus:border-blue-400"
+                  />
+                  {noticeFeedback && (
+                    <p className="text-sm text-slate-600">{noticeFeedback}</p>
+                  )}
+                  <div className="flex justify-end">
+                    <button
+                      onClick={handleSendNotice}
+                      disabled={isSendingNotice}
+                      className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                    >
+                      <Send className="w-4 h-4" />
+                      {isSendingNotice ? "Enviando..." : "Enviar aviso"}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-slate-50 rounded-xl p-4">
+                  <p className="text-sm text-slate-500">
+                    Para enviar avisos por e-mail, cadastre o e-mail do
+                    responsável e registre a autorização dele na edição do
+                    aluno.
+                  </p>
+                </div>
+              )}
 
               {(student.address || student.cognitiveDifficulty) && (
                 <div className="bg-slate-50 rounded-xl p-4 space-y-3">
