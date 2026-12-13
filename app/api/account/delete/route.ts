@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAdminAuth } from "@/core/infra/firebase-admin/auth";
+import { verifyFirebaseIdToken } from "@/core/infra/firebase-admin/verifyIdToken";
 import { makeAdminDeleteAccountUseCase } from "@/core/main/factories/user/admin/makeAdminDeleteAccountUseCase";
 
 // Requer Node.js (Firebase Admin SDK não roda em Edge runtime).
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
 
   let uid: string;
   try {
-    const decoded = await getAdminAuth().verifyIdToken(idToken);
+    const decoded = await verifyFirebaseIdToken(idToken);
     uid = decoded.uid;
   } catch {
     return NextResponse.json({ error: "Sessão inválida." }, { status: 401 });

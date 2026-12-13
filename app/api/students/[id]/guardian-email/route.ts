@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAdminAuth } from "@/core/infra/firebase-admin/auth";
+import { verifyFirebaseIdToken } from "@/core/infra/firebase-admin/verifyIdToken";
 import { makeAdminSendGuardianEmailUseCase } from "@/core/main/factories/student/admin/makeAdminSendGuardianEmailUseCase";
 
 // Requer Node.js (Firebase Admin SDK não roda em Edge runtime).
@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
  * Envia um aviso por e-mail ao responsável de um aluno.
  *
  * Autenticação: ID token do Firebase Auth no header
- * `Authorization: Bearer <idToken>`, verificado no servidor com o
- * Admin SDK. O caso de uso ainda confere se o aluno pertence ao
+ * `Authorization: Bearer <idToken>`, verificado no servidor
+ * (assinatura RS256 + claims, sem o firebase-admin/auth). O caso de uso ainda confere se o aluno pertence ao
  * professor autenticado e se há e-mail + consentimento registrados.
  */
 export async function POST(
@@ -28,7 +28,7 @@ export async function POST(
 
   let ownerId: string;
   try {
-    const decoded = await getAdminAuth().verifyIdToken(idToken);
+    const decoded = await verifyFirebaseIdToken(idToken);
     ownerId = decoded.uid;
   } catch {
     return NextResponse.json({ error: "Sessão inválida." }, { status: 401 });
