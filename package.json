@@ -7,30 +7,35 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --coverage",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-gre \"jest --config jest.rules.config.js\"",
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-gre"
   },
   "dependencies": {
-    "bcryptjs": "^3.0.3",
-    "date-fns": "^4.1.0",
-    "firebase": "^12.5.0",
+    "date-fns": "^4.4.0",
+    "firebase": "^12.19.0",
     "lucide-react": "^0.553.0",
-    "next": "16.2.3",
-    "react": "19.2.0",
-    "react-dom": "19.2.0"
+    "next": "16.4.5",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/jest": "^30.0.0",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.2.3",
-    "jest": "^30.2.0",
-    "tailwindcss": "^4",
-    "ts-jest": "^29.4.5",
-    "typescript": "^5"
+    "@types/node": "^20.19.43",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "16.4.5",
+    "firebase-admin": "^14.6.0",
+    "firebase-tools": "^15.39.0",
+    "jest": "^30.5.2",
+    "tailwindcss": "^4.3.5",
+    "ts-jest": "^29.4.15",
+    "typescript": "^5.9.3"
   }
 }

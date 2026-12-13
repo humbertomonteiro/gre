@@ -1,4 +1,4 @@
-import { AppError, Result } from "../../../errors";
+import { AppError, Result, toAppError } from "../../../errors";
 import { UpdateStudentDTO } from "../../../types/entities";
 import { StudentRepository } from "../../../types/repositories";
 import { Student } from "../../entities";
@@ -23,10 +23,8 @@ export class UpdateStudentUseCase {
 
       await this.studentRepository.update(id, updatedStudent.value.toDTO());
       return Result.success(updatedStudent.value);
-    } catch (error: any) {
-      return Result.failure(
-        new AppError(error.message || "Erro ao atualizar estudante", 500)
-      );
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao atualizar estudante"));
     }
   }
 }

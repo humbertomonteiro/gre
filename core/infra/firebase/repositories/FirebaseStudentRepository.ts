@@ -1,4 +1,8 @@
-import { StudentRepository, UpdateUserProps } from "@/core/types/entities";
+import {
+  StudentProps,
+  StudentRepository,
+  UpdateStudentDTO,
+} from "@/core/types/entities";
 import {
   collection,
   deleteDoc,
@@ -7,34 +11,18 @@ import {
   getDocs,
   query,
   setDoc,
-  Timestamp,
-  updateDoc,
   where,
 } from "firebase/firestore";
 import { db } from "../config";
+import { convertTimestampsToDates, stripUndefined } from "../firestoreData";
 import { Student } from "@/core/domain/entities";
 import { AppError } from "@/core/errors";
 
-function convertToDate(data: any): any {
-  if (data === null || data === undefined) return data;
-
-  if (data instanceof Timestamp) {
-    return data.toDate();
-  }
-
-  if (Array.isArray(data)) {
-    return data.map((item) => convertToDate(item));
-  }
-
-  if (typeof data === "object") {
-    const converted: any = {};
-    for (const key in data) {
-      converted[key] = convertToDate(data[key]);
-    }
-    return converted;
-  }
-
-  return data;
+function toStudent(data: unknown, id: string): Student {
+  const props = convertTimestampsToDates(data) as StudentProps;
+  const student = Student.create({ ...props, id });
+  if (!student.isSuccess || !student.value) throw student.error;
+  return student.value;
 }
 
 export class FirebaseStudentRepository implements StudentRepository {
@@ -42,18 +30,14 @@ export class FirebaseStudentRepository implements StudentRepository {
 
   async save(student: Student): Promise<void> {
     const docRef = doc(db, this.collection, student.id);
-    await setDoc(docRef, student.toDTO());
+    await setDoc(docRef, stripUndefined(student.toDTO()));
   }
 
-  async findById(id: string): Promise<Student> {
+  async findById(id: string): Promise<Student | null> {
     const docRef = doc(db, this.collection, id);
     const docSnap = await getDoc(docRef);
-    if (!docSnap.exists()) throw new AppError("Estudante não encontrado", 404);
-
-    const data = docSnap.data();
-    const student = Student.create(data as Student);
-    if (!student.isSuccess) throw student.error;
-    return student.value!;
+    if (!docSnap.exists()) return null;
+    return toStudent(docSnap.data(), docSnap.id);
   }
 
   async findByUserId(userId: string): Promise<Student[]> {
@@ -62,42 +46,27 @@ export class FirebaseStudentRepository implements StudentRepository {
       where("userId", "==", userId)
     );
     const docSnap = await getDocs(q);
-
-    if (docSnap.empty) {
-      return [];
-    }
-
-    const students = docSnap.docs.map((doc) => {
-      const data = doc.data();
-      const convertedData = convertToDate(data);
-
-      const student = Student.create(convertedData);
-      if (!student.isSuccess) throw student.error;
-      return student.value!;
-    });
-
-    return students;
+    return docSnap.docs.map((d) => toStudent(d.data(), d.id));
   }
 
-  async update(id: string, updates: UpdateUserProps): Promise<void> {
+  async update(id: string, updates: UpdateStudentDTO): Promise<void> {
+    const current = await this.findById(id);
+    if (!current) throw new AppError("Estudante não encontrado", 404);
+
+    const updatedStudent = current.update(updates);
+    if (!updatedStudent.isSuccess || !updatedStudent.value) {
+      throw updatedStudent.error;
+    }
+
     const docRef = doc(db, this.collection, id);
-    const docSnap = await getDoc(docRef);
-    if (!docSnap.exists()) throw new AppError("Estudante não encontrado", 404);
-
-    const data = docSnap.data();
-    const student = Student.create(data as Student);
-    if (!student.isSuccess) throw student.error;
-
-    const updatedStudent = student.value!.update(updates);
-    if (!updatedStudent.isSuccess) throw updatedStudent.error;
-
-    await updateDoc(docRef, updatedStudent.value!.toDTO());
+    await setDoc(docRef, stripUndefined(updatedStudent.value.toDTO()));
   }
 
   async delete(id: string): Promise<void> {
     const docRef = doc(db, this.collection, id);
-    await deleteDoc(docRef).catch((error) => {
-      throw new AppError(`Erro ao deletar usuário: ${error.message}`, 500);
+    await deleteDoc(docRef).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new AppError(`Erro ao deletar estudante: ${message}`, 500);
     });
   }
 }

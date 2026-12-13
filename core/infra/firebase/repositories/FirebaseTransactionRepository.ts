@@ -1,4 +1,7 @@
-import { UpdateTransactionProps } from "@/core/types/entities";
+import {
+  TransactionProps,
+  UpdateTransactionProps,
+} from "@/core/types/entities";
 import { TransactionRepository } from "@/core/types/repositories";
 import {
   collection,
@@ -8,53 +11,34 @@ import {
   getDocs,
   query,
   setDoc,
-  Timestamp,
-  updateDoc,
   where,
 } from "firebase/firestore";
 import { db } from "../config";
+import { convertTimestampsToDates, stripUndefined } from "../firestoreData";
 import { Transaction } from "@/core/domain/entities";
 import { AppError } from "@/core/errors";
 
-function convertToDate(data: any): any {
-  if (data === null || data === undefined) return data;
-
-  if (data instanceof Timestamp) {
-    return data.toDate();
-  }
-
-  if (Array.isArray(data)) {
-    return data.map((item) => convertToDate(item));
-  }
-
-  if (typeof data === "object") {
-    const converted: any = {};
-    for (const key in data) {
-      converted[key] = convertToDate(data[key]);
-    }
-    return converted;
-  }
-
-  return data;
+function toTransaction(data: unknown, id: string): Transaction {
+  const props = convertTimestampsToDates(data) as TransactionProps;
+  const transaction = Transaction.create({ ...props, id });
+  if (!transaction.isSuccess || !transaction.value) throw transaction.error;
+  return transaction.value;
 }
 
 export class FirebaseTransactionRepository implements TransactionRepository {
+  // Nome histórico da coleção de transações no Firestore.
   private collection = "repositories";
 
   async save(transaction: Transaction): Promise<void> {
     const docRef = doc(db, this.collection, transaction.id);
-    await setDoc(docRef, transaction.toDTO());
+    await setDoc(docRef, stripUndefined(transaction.toDTO()));
   }
 
-  async findById(id: string): Promise<Transaction> {
+  async findById(id: string): Promise<Transaction | null> {
     const docRef = doc(db, this.collection, id);
     const docSnap = await getDoc(docRef);
-    if (!docSnap.exists()) throw new AppError("Transação não encontrada", 404);
-
-    const data = docSnap.data();
-    const transaction = Transaction.create(data as Transaction);
-    if (!transaction.isSuccess) throw transaction.error;
-    return transaction.value!;
+    if (!docSnap.exists()) return null;
+    return toTransaction(docSnap.data(), docSnap.id);
   }
 
   async findByUserId(userId: string): Promise<Transaction[]> {
@@ -63,42 +47,27 @@ export class FirebaseTransactionRepository implements TransactionRepository {
       where("userId", "==", userId)
     );
     const docSnap = await getDocs(q);
-
-    if (docSnap.empty) {
-      return [];
-    }
-
-    const transactions = docSnap.docs.map((doc) => {
-      const data = doc.data();
-      const convertedData = convertToDate(data);
-
-      const transaction = Transaction.create(convertedData);
-      if (!transaction.isSuccess) throw transaction.error;
-      return transaction.value!;
-    });
-
-    return transactions;
+    return docSnap.docs.map((d) => toTransaction(d.data(), d.id));
   }
 
   async update(id: string, updates: UpdateTransactionProps): Promise<void> {
+    const current = await this.findById(id);
+    if (!current) throw new AppError("Transação não encontrada", 404);
+
+    const updatedTransaction = current.update(updates);
+    if (!updatedTransaction.isSuccess || !updatedTransaction.value) {
+      throw updatedTransaction.error;
+    }
+
     const docRef = doc(db, this.collection, id);
-    const docSnap = await getDoc(docRef);
-    if (!docSnap.exists()) throw new AppError("Transação não encontrada", 404);
-
-    const data = docSnap.data();
-    const transaction = Transaction.create(data as Transaction);
-    if (!transaction.isSuccess) throw transaction.error;
-
-    const updatedTransaction = transaction.value!.update(updates);
-    if (!updatedTransaction.isSuccess) throw updatedTransaction.error;
-
-    await updateDoc(docRef, updatedTransaction.value!.toDTO() as any);
+    await setDoc(docRef, stripUndefined(updatedTransaction.value.toDTO()));
   }
 
   async delete(id: string): Promise<void> {
     const docRef = doc(db, this.collection, id);
-    await deleteDoc(docRef).catch((error) => {
-      throw new AppError(`Erro ao deletar transação: ${error.message}`, 500);
+    await deleteDoc(docRef).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new AppError(`Erro ao deletar transação: ${message}`, 500);
     });
   }
 }

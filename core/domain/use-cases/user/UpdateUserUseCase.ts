@@ -1,11 +1,17 @@
-import { AppError, Result } from "../../../errors";
+import { AppError, Result, toAppError } from "../../../errors";
 import { UpdateUserProps } from "../../../types/entities";
 import { UserRepository } from "../../../types/repositories";
 
 export class UpdateUserUseCase {
   constructor(private readonly userRepository: UserRepository) {}
+
   async execute(uid: string, updates: UpdateUserProps) {
-    const user = await this.userRepository.findByUid(uid);
+    let user;
+    try {
+      user = await this.userRepository.findByUid(uid);
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao atualizar usuário"));
+    }
 
     if (!user) {
       return Result.failure(new AppError("Usuário não encontrado", 404));
@@ -13,16 +19,16 @@ export class UpdateUserUseCase {
 
     const userUpdated = user.update(updates);
     if (!userUpdated.isSuccess || !userUpdated.value) {
-      return Result.failure(userUpdated.error!);
+      return Result.failure(
+        userUpdated.error ?? new AppError("Erro ao atualizar usuário", 400)
+      );
     }
 
     try {
-      await this.userRepository.update(uid, userUpdated.value);
+      await this.userRepository.update(uid, userUpdated.value.toDTO());
       return Result.success(userUpdated.value);
-    } catch (error: any) {
-      return Result.failure(
-        new AppError(error.message || "Erro ao atualizar usuário", 500)
-      );
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao atualizar usuário"));
     }
   }
 }

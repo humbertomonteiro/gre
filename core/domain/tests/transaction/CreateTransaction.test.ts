@@ -1,9 +1,14 @@
 import { CreateTransactionUseCase } from "../../use-cases/transaction/CreateTransactionUseCase";
 import { Transaction } from "../../entities";
 import { TransactionProps } from "../../../types/entities";
+import { TransactionRepository } from "../../../types/repositories";
 
-const mockTransactionRepository = {
+const mockTransactionRepository: jest.Mocked<TransactionRepository> = {
   save: jest.fn(),
+  findByUserId: jest.fn(),
+  update: jest.fn(),
+  findById: jest.fn(),
+  delete: jest.fn(),
 };
 
 describe("CreateTransactionUseCase", () => {
@@ -11,7 +16,7 @@ describe("CreateTransactionUseCase", () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    useCase = new CreateTransactionUseCase(mockTransactionRepository as any);
+    useCase = new CreateTransactionUseCase(mockTransactionRepository);
   });
 
   const validTransactionData: TransactionProps = {
@@ -43,7 +48,10 @@ describe("CreateTransactionUseCase", () => {
   });
 
   it("should set status to pending by default", async () => {
-    const { status, ...dataWithoutStatus } = validTransactionData;
+    const dataWithoutStatus: TransactionProps = {
+      ...validTransactionData,
+      status: undefined as unknown as TransactionProps["status"],
+    };
 
     const result = await useCase.execute(dataWithoutStatus as TransactionProps);
 

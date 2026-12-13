@@ -1,5 +1,9 @@
 import { Transaction } from "../../entities/Transaction";
-import { TransactionProps } from "../../../types/entities";
+import {
+  TransactionProps,
+  TransactionStatus,
+  TransactionType,
+} from "../../../types/entities/TransactionTypes";
 import { TransactionError } from "../../../errors";
 
 describe("Transaction entity", () => {
@@ -37,14 +41,20 @@ describe("Transaction entity", () => {
   });
 
   it("should fail if type is invalid", () => {
-    const result = Transaction.create({ ...validProps, type: "other" as any });
+    const result = Transaction.create({
+      ...validProps,
+      type: "other" as unknown as TransactionType,
+    });
     expect(result.isSuccess).toBe(false);
     expect(result.error).toBeInstanceOf(TransactionError);
     expect(result.error?.message).toBe("Tipo de transação inválido");
   });
 
   it("should fail if status is invalid", () => {
-    const result = Transaction.create({ ...validProps, status: "done" as any });
+    const result = Transaction.create({
+      ...validProps,
+      status: "done" as unknown as TransactionStatus,
+    });
     expect(result.isSuccess).toBe(false);
     expect(result.error).toBeInstanceOf(TransactionError);
     expect(result.error?.message).toBe("Status inválido");

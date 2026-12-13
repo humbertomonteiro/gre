@@ -1,10 +1,13 @@
 import { UpdateUserUseCase } from "../../use-cases/user/UpdateUserUseCase";
+import { UserRepository } from "../../../types/repositories";
 import { AppError, Result } from "../../../errors";
 import { User } from "../../entities";
 
-const mockUserRepository = {
+const mockUserRepository: jest.Mocked<UserRepository> = {
+  save: jest.fn(),
   findByUid: jest.fn(),
   update: jest.fn(),
+  delete: jest.fn(),
 };
 
 describe("UpdateUserUseCase", () => {
@@ -12,14 +15,13 @@ describe("UpdateUserUseCase", () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    useCase = new UpdateUserUseCase(mockUserRepository as any);
+    useCase = new UpdateUserUseCase(mockUserRepository);
   });
 
   const validUserProps = {
     id: "user-123",
     name: "Humberto Silva",
     email: "humberto@email.com",
-    passwordHash: "hashed-password",
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -47,12 +49,14 @@ describe("UpdateUserUseCase", () => {
     expect(mockUserRepository.findByUid).toHaveBeenCalledWith(user.id);
     expect(mockUserRepository.update).toHaveBeenCalledWith(
       user.id,
-      updatedUser
+      expect.objectContaining({ id: user.id, name: "Humberto Atualizado" })
     );
   });
 
   it("deve retornar erro se o usuário não for encontrado", async () => {
-    mockUserRepository.findByUid.mockResolvedValue(null);
+    mockUserRepository.findByUid.mockRejectedValue(
+      new AppError("Usuário não encontrado", 404)
+    );
 
     const result = await useCase.execute("user-999", updatedProps);
 

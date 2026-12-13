@@ -1,0 +1,100 @@
+rules_version = '2';
+
+// Regras owner-only do GRE: cada professor só acessa os próprios dados.
+// Toda coleção de dados carrega o campo `userId` (UID do Firebase Auth)
+// gravado pelo app; o perfil fica em users/{uid}.
+//
+// Ordem de publicação segura: estas regras só devem ser publicadas
+// DEPOIS que o código novo estiver no ar (consultas escopadas por
+// userId) e após rodar scripts/check-owner-fields.mjs confirmando que
+// todos os documentos têm userId. Ver a descrição do PR.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function ownsExisting() {
+      return isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    function ownsIncoming() {
+      return isSignedIn()
+        && request.resource.data.userId is string
+        && request.resource.data.userId == request.auth.uid;
+    }
+
+    // Coleções de dados do professor (students, class, repositories
+    // [transações], notes, monthlyPayments): dono lê/escreve o que é
+    // dele; o dono nunca muda numa atualização.
+    function ownerOnly() {
+      return ownsExisting();
+    }
+
+    // Perfil do professor: o id do documento é o UID.
+    match /users/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && !('passwordHash' in request.resource.data);
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && !('passwordHash' in request.resource.data);
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+      // Sem listagem de perfis: o app busca o perfil pelo UID.
+      allow list: if false;
+    }
+
+    match /students/{docId} {
+      // resource == null: documento inexistente devolve "não existe"
+      // em vez de erro de permissão (ids são UUIDs; nenhum dado vaza).
+      allow get: if resource == null || ownerOnly();
+      allow list: if ownerOnly();
+      allow create: if ownsIncoming();
+      allow update: if ownerOnly() && ownsIncoming();
+      allow delete: if ownerOnly();
+    }
+
+    match /class/{docId} {
+      allow get: if resource == null || ownerOnly();
+      allow list: if ownerOnly();
+      allow create: if ownsIncoming();
+      allow update: if ownerOnly() && ownsIncoming();
+      allow delete: if ownerOnly();
+    }
+
+    // Coleção histórica das transações financeiras.
+    match /repositories/{docId} {
+      allow get: if resource == null || ownerOnly();
+      allow list: if ownerOnly();
+      allow create: if ownsIncoming();
+      allow update: if ownerOnly() && ownsIncoming();
+      allow delete: if ownerOnly();
+    }
+
+    match /notes/{docId} {
+      allow get: if resource == null || ownerOnly();
+      allow list: if ownerOnly();
+      allow create: if ownsIncoming();
+      allow update: if ownerOnly() && ownsIncoming();
+      allow delete: if ownerOnly();
+    }
+
+    match /monthlyPayments/{docId} {
+      allow get: if resource == null || ownerOnly();
+      allow list: if ownerOnly();
+      allow create: if ownsIncoming();
+      allow update: if ownerOnly() && ownsIncoming();
+      allow delete: if ownerOnly();
+    }
+
+    // Qualquer outra coleção: negado por padrão.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

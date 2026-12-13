@@ -1,6 +1,6 @@
 import { Student } from "../../entities";
 import { StudentRepository, StudentProps } from "../../../types/entities";
-import { Result, AppError } from "../../../errors";
+import { Result, toAppError } from "../../../errors";
 
 export class CreateStudentUseCase {
   constructor(private readonly studentRepository: StudentRepository) {}
@@ -15,10 +15,8 @@ export class CreateStudentUseCase {
     try {
       await this.studentRepository.save(studentOrError.value);
       return Result.success(studentOrError.value);
-    } catch (error: any) {
-      return Result.failure(
-        new AppError(error.message || "Erro ao salvar estudante")
-      );
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao salvar estudante"));
     }
   }
 }
