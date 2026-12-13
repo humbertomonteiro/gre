@@ -17,7 +17,7 @@ import EmptyState from "@/app/components/feedback/EmptyState";
 import ErrorState from "@/app/components/feedback/ErrorState";
 import { compareCivilDates, todayCivil } from "@/core/application/dates/civilDate";
 
-type StatusFilter = "all" | "active" | "pending";
+type StatusFilter = "all" | "active" | "pre-enrollment";
 
 export default function StudentsPage() {
   const { students, isLoading, loadError, refresh } = useStudent();
@@ -38,7 +38,7 @@ export default function StudentsPage() {
       const matchesStatus =
         statusFilter === "all" ||
         (statusFilter === "active" && isActive(s.supportStartDate)) ||
-        (statusFilter === "pending" && !isActive(s.supportStartDate));
+        (statusFilter === "pre-enrollment" && !isActive(s.supportStartDate));
       return matchesSearch && matchesStatus;
     });
   }, [students, searchTerm, statusFilter]);
@@ -46,7 +46,7 @@ export default function StudentsPage() {
   const stats = {
     total: students.length,
     active: students.filter((s) => isActive(s.supportStartDate)).length,
-    pending: students.filter((s) => !isActive(s.supportStartDate)).length,
+    preEnrollment: students.filter((s) => !isActive(s.supportStartDate)).length,
   };
 
   const hasFilters = searchTerm.trim() !== "" || statusFilter !== "all";
@@ -114,9 +114,11 @@ export default function StudentsPage() {
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-slate-600">Inativos</p>
+              <p className="text-sm font-medium text-slate-600">
+                Pré-matrículas
+              </p>
               <h3 className="text-3xl font-bold text-slate-800 mt-2">
-                {stats.pending}
+                {stats.preEnrollment}
               </h3>
             </div>
             <div className="w-12 h-12 bg-yellow-100 rounded-xl flex items-center justify-center">
@@ -158,7 +160,7 @@ export default function StudentsPage() {
             >
               <option value="all">Todos os estudantes</option>
               <option value="active">Em atendimento</option>
-              <option value="pending">Pendentes</option>
+              <option value="pre-enrollment">Pré-matrículas</option>
             </select>
           </div>
         </div>

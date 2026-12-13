@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronRight, LogOut } from "lucide-react";
 import type { PortalSessionView } from "@/core/application/portal/portalTypes";
+import { formatDateBR } from "../lib";
 import { usePortalData } from "../usePortalData";
 
 /** Início do portal: alunos vinculados ao responsável. */
@@ -78,6 +79,12 @@ export default function PortalInicioPage() {
                   {student.className ? ` · Turma ${student.className}` : ""}
                   {student.classTime ? ` · ${student.classTime}` : ""}
                 </span>
+                {student.notStarted && (
+                  <span className="mt-1.5 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                    Pré-matrícula · inicia em{" "}
+                    {formatDateBR(student.supportStartDate)}
+                  </span>
+                )}
               </span>
               <ChevronRight
                 className="w-5 h-5 shrink-0 text-slate-400"

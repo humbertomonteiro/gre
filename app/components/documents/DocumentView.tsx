@@ -101,7 +101,14 @@ export default function DocumentView({
                 </thead>
                 <tbody>
                   {section.table.rows.map((row, i) => (
-                    <tr key={i}>
+                    <tr
+                      key={i}
+                      className={
+                        section.table!.highlightRowIndex === i
+                          ? "bg-amber-50 font-semibold"
+                          : undefined
+                      }
+                    >
                       {row.map((cell, j) => (
                         <td key={j} className="border border-slate-300 px-3 py-2">
                           <TextWithGaps text={cell} />

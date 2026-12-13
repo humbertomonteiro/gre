@@ -359,11 +359,10 @@ export class Student {
         "supportStartDate",
         "A data de início do suporte é inválida."
       );
-    if (compareCivilDates(supportStartDate, today) > 0)
-      throw new StudentError(
-        "dates",
-        "A data de início do suporte não pode ser futura."
-      );
+    // Início futuro é permitido: é a pré-matrícula (alunos do
+    // próximo ano cadastrados com antecedência). Antes do mês de
+    // início não existe mensalidade, atraso nem lembrete — os
+    // limites do financeiro e do contrato cuidam disso.
     if (compareCivilDates(supportStartDate, "2000-01-01") < 0)
       throw new StudentError(
         "dates",
@@ -828,6 +827,14 @@ export class Student {
   /** O aluno já havia começado na competência (mês/ano)? */
   public hasStartedByMonth(month: number, year: number): boolean {
     return !isMonthBeforeStart(this.props.supportStartDate, month, year);
+  }
+
+  /**
+   * Pré-matrícula: o início do atendimento ainda está no futuro.
+   * Antes do mês de início o aluno não é cobrado nem lembrado.
+   */
+  public isPreEnrollment(today: CivilDate = todayCivil()): boolean {
+    return compareCivilDates(this.props.supportStartDate, today) > 0;
   }
 
   /**

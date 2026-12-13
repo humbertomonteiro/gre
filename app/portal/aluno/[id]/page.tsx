@@ -27,7 +27,9 @@ function StatusBadge({ payment }: { payment: PortalPaymentView }) {
       ? "bg-emerald-100 text-emerald-800"
       : payment.status === "overdue"
         ? "bg-red-100 text-red-800"
-        : "bg-amber-100 text-amber-800";
+        : payment.status === "scheduled"
+          ? "bg-slate-100 text-slate-600"
+          : "bg-amber-100 text-amber-800";
   return (
     <span
       className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${classes}`}
@@ -107,6 +109,14 @@ export default function PortalAlunoPage() {
       <p className="text-sm text-slate-600">
         Responsável: {detail.guardianName} · Escola: {detail.schoolName}
       </p>
+
+      {contract.notStarted && (
+        <p className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Pré-matrícula: o atendimento inicia em{" "}
+          {formatDateBR(contract.startDate)}. As parcelas abaixo são o
+          cronograma previsto — nenhuma cobrança vence antes do início.
+        </p>
+      )}
 
       {/* Resumo financeiro */}
       <section aria-labelledby="resumo" className="mt-6">
@@ -222,7 +232,8 @@ export default function PortalAlunoPage() {
                   {formatCents(payment.expectedValueCents)}
                   {payment.status === "overdue"
                     ? ` · atualizado ${formatCents(payment.amountDueCents)}`
-                    : payment.status === "pending" &&
+                    : (payment.status === "pending" ||
+                          payment.status === "scheduled") &&
                         payment.onTimeDiscountCents > 0
                       ? ` · ${formatCents(payment.amountDueCents)} com desconto de pontualidade até o vencimento`
                       : ""}

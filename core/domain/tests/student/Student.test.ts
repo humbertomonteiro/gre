@@ -51,6 +51,54 @@ describe("Student Entity", () => {
     expect(result.error?.message).toContain("maior que zero");
   });
 
+  describe("pré-matrícula (início futuro)", () => {
+    it("aceita início de atendimento futuro (aluno do próximo ano)", () => {
+      const result = Student.create({
+        ...validStudentProps,
+        supportStartDate: "2027-01-05",
+        contractStartDate: "2027-01-05",
+        contractDurationMonths: 7,
+      });
+
+      expect(result.isSuccess).toBe(true);
+      const student = result.value!;
+      expect(student.isPreEnrollment("2026-12-13")).toBe(true);
+      expect(student.isPreEnrollment("2027-01-05")).toBe(false);
+      expect(student.hasStartedByMonth(12, 2026)).toBe(false);
+      expect(student.hasStartedByMonth(1, 2027)).toBe(true);
+      expect(student.dueDateInMonth(12, 2026)).toBeNull();
+      expect(student.dueDateInMonth(1, 2027)).toBe("2027-01-10");
+    });
+
+    it("continua rejeitando nascimento futuro", () => {
+      const result = Student.create({
+        ...validStudentProps,
+        birthDate: "2999-01-01",
+      });
+
+      expect(result.isSuccess).toBe(false);
+      expect(result.error?.message).toContain("nascimento não pode ser futura");
+    });
+
+    it("contrato futuro não pede atenção de vencimento antes de começar", () => {
+      const student = Student.create({
+        ...validStudentProps,
+        supportStartDate: "2027-01-05",
+        contractStartDate: "2027-01-05",
+        contractDurationMonths: 1,
+      }).value!;
+
+      const before = student.contractInfo("2026-12-13");
+      expect(before.notStarted).toBe(true);
+      expect(before.needsAttention).toBe(false);
+      expect(before.status).toBe("vigente");
+      expect(before.endDate).toBe("2027-02-04");
+
+      const atStart = student.contractInfo("2027-01-05");
+      expect(atStart.notStarted).toBe(false);
+    });
+  });
+
   it("deve atualizar um estudante válido", () => {
     const student = Student.create(validStudentProps).value!;
     const updated = student.update({ name: "João Atualizado" });

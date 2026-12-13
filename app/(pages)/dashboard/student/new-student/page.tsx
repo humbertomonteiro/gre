@@ -46,7 +46,7 @@ import PricingPlanFields, {
   planSuggestion,
 } from "@/app/components/PricingPlanFields";
 import { buildPricingPlan } from "@/core/application/pricing/pricing";
-import { todayCivil } from "@/core/application/dates/civilDate";
+import { compareCivilDates, startMonthShortLabel, todayCivil } from "@/core/application/dates/civilDate";
 
 export default function NewStudentPage() {
   const router = useRouter();
@@ -639,6 +639,19 @@ export default function NewStudentPage() {
                       disabled={isLoading}
                     />
                   </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Pode ser uma data futura para cadastrar alunos do
+                    próximo ano (pré-matrícula).
+                  </p>
+                  {formData.supportStartDate &&
+                    compareCivilDates(formData.supportStartDate, todayCivil()) >
+                      0 && (
+                      <p className="mt-2 rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900">
+                        Pré-matrícula: o aluno inicia em{" "}
+                        {startMonthShortLabel(formData.supportStartDate)} e as
+                        cobranças começam no mês de início.
+                      </p>
+                    )}
                 </FormField>
               </div>
 

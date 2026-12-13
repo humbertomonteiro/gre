@@ -200,10 +200,9 @@ export function validateStudentForm(values: StudentFormValues): FieldErrors {
 
   if (!values.supportStartDate) {
     errors.supportStartDate = "Informe a data de início do atendimento.";
-  } else if (isFutureDate(values.supportStartDate)) {
-    errors.supportStartDate =
-      "A data de início do atendimento não pode ser futura.";
   }
+  // Início futuro é pré-matrícula (alunos do próximo ano): as
+  // cobranças só começam no mês de início.
 
   if (!values.dataConsent) {
     errors.dataConsent =
@@ -261,6 +260,8 @@ export interface StudentEditFormValues {
   /** Mensalidade como texto monetário pt-BR (ex.: "1.234,56"). */
   monthlyPayment: string;
   paymentDay: number;
+  /** Início do atendimento (data civil; futura = pré-matrícula). */
+  supportStartDate: string;
 }
 
 export const STUDENT_EDIT_FORM_ORDER = [
@@ -273,6 +274,7 @@ export const STUDENT_EDIT_FORM_ORDER = [
   "classId",
   "monthlyPayment",
   "paymentDay",
+  "supportStartDate",
 ];
 
 export function validateStudentEditForm(
@@ -328,6 +330,10 @@ export function validateStudentEditForm(
     values.paymentDay > 31
   ) {
     errors.paymentDay = "O dia de pagamento deve estar entre 1 e 31.";
+  }
+
+  if (!values.supportStartDate || !isCivilDate(values.supportStartDate)) {
+    errors.supportStartDate = "Informe a data de início do atendimento.";
   }
 
   return errors;

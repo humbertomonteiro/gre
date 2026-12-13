@@ -135,6 +135,68 @@ export default function PortalDocumentosPage() {
           </div>
         )}
 
+        {contract.pricingPlan && (
+          <>
+            <h2 className="mt-8 text-lg font-medium text-slate-900">
+              Tabela de preços do plano contratado
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              {contract.pricingPlan.semesterName} ·{" "}
+              {contract.pricingPlan.level} — quanto maior o período
+              contratado, menor a mensalidade. A faixa contratada está
+              destacada.
+            </p>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-slate-500">
+                    <th className="py-2 pr-3 font-medium">Duração</th>
+                    <th className="py-2 pr-3 font-medium">Mensalidade</th>
+                    <th className="py-2 font-medium">Pagamento em dia</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contract.pricingPlan.tiers.map((tier) => {
+                    const contracted =
+                      tier.months === contract.pricingPlan!.months;
+                    return (
+                      <tr
+                        key={tier.months}
+                        className={
+                          contracted
+                            ? "border-b border-slate-100 bg-amber-50 font-semibold text-slate-900"
+                            : "border-b border-slate-100 text-slate-800"
+                        }
+                      >
+                        <td className="py-2 pr-3">
+                          {tier.months}{" "}
+                          {tier.months === 1 ? "mês" : "meses"}
+                          {contracted ? " (contratado)" : ""}
+                        </td>
+                        <td className="py-2 pr-3">
+                          {formatCents(tier.monthlyCents)}
+                        </td>
+                        <td className="py-2">
+                          {formatCents(tier.onTimeCents)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-sm text-slate-600">
+              O desconto de pontualidade de{" "}
+              {formatCents(contract.pricingPlan.onTimeDiscountCents)} é
+              concedido aos pagamentos realizados até a data de
+              vencimento. No cancelamento antecipado, o período
+              efetivamente utilizado é recalculado conforme esta
+              tabela, e a diferença apurada é cobrada como acerto de
+              rescisão, nos termos do contrato assinado.
+            </p>
+          </>
+        )}
+
         <p className="mt-8 text-xs text-slate-500">
           Documento de acompanhamento gerado pela Área do Responsável. Em
           caso de divergência, vale o contrato assinado com a escola.

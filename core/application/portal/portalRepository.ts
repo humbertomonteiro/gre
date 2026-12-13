@@ -1,4 +1,5 @@
 import type { PortalRateLimitRecord } from "./portalSecurity";
+import type { PricingPlanSnapshot } from "../pricing/pricing";
 
 /**
  * Contrato de persistência do portal (implementado pelo repositório
@@ -25,6 +26,8 @@ export interface PortalStudentRecord {
   contractEndDate?: string | null;
   contractStatus?: string | null;
   contractTerminatedAt?: string | null;
+  /** Plano de preços contratado (tabela), quando houver. */
+  pricingPlan?: PricingPlanSnapshot | null;
 }
 
 export interface PortalClassRecord {

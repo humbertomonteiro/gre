@@ -144,6 +144,14 @@ describe("validateStudentForm", () => {
     expect(errors.birthDate).toContain("futura");
   });
 
+  it("aceita início futuro (pré-matrícula do próximo ano)", () => {
+    const errors = validateStudentForm({
+      ...validStudent,
+      supportStartDate: "2999-01-05",
+    });
+    expect(errors.supportStartDate).toBeUndefined();
+  });
+
   it("rejeita telefone curto e e-mail inválido", () => {
     const errors = validateStudentForm({
       ...validStudent,
@@ -187,11 +195,20 @@ describe("validateStudentEditForm", () => {
     classId: "turma-1",
     monthlyPayment: "150,00",
     paymentDay: 10,
+    supportStartDate: "2026-12-13",
   };
 
   it("aceita valores válidos e telefone vazio", () => {
     expect(validateStudentEditForm(valid)).toEqual({});
     expect(validateStudentEditForm({ ...valid, phone: "" })).toEqual({});
+  });
+
+  it("aceita início futuro na edição e exige a data", () => {
+    expect(
+      validateStudentEditForm({ ...valid, supportStartDate: "2999-01-05" })
+    ).toEqual({});
+    const errors = validateStudentEditForm({ ...valid, supportStartDate: "" });
+    expect(errors.supportStartDate).toBeDefined();
   });
 
   it("rejeita mensalidade não positiva e dia inválido", () => {

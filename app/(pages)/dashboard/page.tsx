@@ -167,15 +167,29 @@ export default function DashboardPage() {
     .reduce((s, t) => s + t.valueCents, 0);
 
   // ── Students with payment in next 7 days ────────────────────────────────
+  // Pré-matrículas (início futuro) não entram: ainda não há cobrança.
   const pagamentosProximos = students
     .filter((s) => {
+      if (!s.hasStartedByMonth(todayParts.month, todayParts.year)) return false;
+      if (!s.isMonthInContract(todayParts.month, todayParts.year)) return false;
       const diff = s.paymentDay - today;
       return diff >= 0 && diff <= 7;
     })
     .sort((a, b) => a.paymentDay - b.paymentDay);
 
-  // ── Mensalidade ideal (soma de todos os alunos ativos) ──────────────────
-  const mensalidadeIdeal = students.reduce((s, st) => s + st.monthlyPaymentCents, 0);
+  // ── Mensalidade ideal (soma dos alunos em cobrança no mês) ──────────────
+  // Pré-matrículas e contratos fora do período não contam na meta
+  // do mês corrente.
+  const mensalidadeIdeal = students
+    .filter(
+      (s) =>
+        s.hasStartedByMonth(todayParts.month, todayParts.year) &&
+        s.isMonthInContract(todayParts.month, todayParts.year)
+    )
+    .reduce((s, st) => s + st.monthlyPaymentCents, 0);
+
+  const alunosAtivos = students.filter((s) => !s.isPreEnrollment()).length;
+  const preMatriculas = students.length - alunosAtivos;
 
   // ── Greeting ─────────────────────────────────────────────────────────────
   const hour = now.getHours();
@@ -294,9 +308,9 @@ export default function DashboardPage() {
           sub={
             students.length === 0
               ? "Nenhum cadastrado"
-              : `${students.length} ${
-                  students.length === 1 ? "aluno" : "alunos"
-                } ativos`
+              : preMatriculas > 0
+                ? `${alunosAtivos} ${alunosAtivos === 1 ? "ativo" : "ativos"} · ${preMatriculas} ${preMatriculas === 1 ? "pré-matrícula" : "pré-matrículas"}`
+                : `${alunosAtivos} ${alunosAtivos === 1 ? "aluno ativo" : "alunos ativos"}`
           }
           color="blue"
           href="/dashboard/student"

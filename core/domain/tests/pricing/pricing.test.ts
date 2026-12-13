@@ -19,6 +19,16 @@ const EI = "Educação Infantil";
 const EF = "Ensino Fundamental";
 
 describe("sugestão de mensalidade pela tabela", () => {
+  it("pré-matrícula: início em janeiro do próximo ano usa o 1º semestre", () => {
+    // A sugestão depende só do mês de início do contrato: uma
+    // matrícula feita em dezembro/2026 para janeiro/2027 cai na
+    // tabela do 1º semestre, não na do 2º.
+    const suggestion = suggestMonthlyCents(settings, 1, EI, 7);
+    expect(suggestion?.semesterName).toBe("1º semestre");
+    expect(suggestion?.monthlyCents).toBe(14000);
+    expect(suggestion?.tiers).toHaveLength(7);
+  });
+
   it("1º semestre: EI 7 meses = R$ 140 e EF 1 mês = R$ 210", () => {
     expect(suggestMonthlyCents(settings, 1, EI, 7)?.monthlyCents).toBe(14000);
     expect(suggestMonthlyCents(settings, 2, EF, 1)?.monthlyCents).toBe(21000);

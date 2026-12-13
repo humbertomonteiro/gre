@@ -319,6 +319,22 @@ describe("centavos inteiros e datas civis", () => {
     );
   });
 
+  it("pré-matrícula: início e contrato futuros são aceitos (só o formato é validado)", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-2027"), {
+        userId: OWNER,
+        monthlyPaymentCents: 14000,
+        monthlyPayment: 140,
+        birthDate: "2019-06-10",
+        supportStartDate: "2027-01-05",
+        contractStartDate: "2027-01-05",
+        contractEndDate: "2027-08-04",
+        contractDurationMonths: 7,
+      })
+    );
+  });
+
   it("aluno legado (decimal + timestamp) continua aceito na transição", async () => {
     const db = ownerDb();
     await assertSucceeds(

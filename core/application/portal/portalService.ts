@@ -4,8 +4,15 @@ import type { EmailProvider } from "@/core/application/providers/EmailProvider";
 import { formatCents } from "@/core/application/money/money";
 import type { CivilDate } from "@/core/application/dates/civilDate";
 import {
+  compareCivilDates,
+  competenceFromKey,
+  dueDateForStudentMonth,
   isCivilDate,
   isMonthBeforeStart,
+  monthKey,
+  monthKeyOf,
+  monthShortLabel,
+  parseCivilDate,
   todayCivil,
 } from "@/core/application/dates/civilDate";
 import {
@@ -268,6 +275,13 @@ export class PortalService {
       grade: student.grade,
       className: cls?.name ?? null,
       classTime: cls?.time ?? null,
+      supportStartDate: student.supportStartDate,
+      notStarted:
+        isCivilDate(student.supportStartDate) &&
+        compareCivilDates(
+          student.supportStartDate,
+          todayCivil(new Date(this.now()))
+        ) > 0,
     };
   }
 
@@ -327,6 +341,76 @@ export class PortalService {
         (!isMonthBeforeStart(start, p.month, p.year) &&
           isMonthInContract(fields, start, p.month, p.year))
     );
+  }
+
+  /**
+   * Parcelas previstas do cronograma: competências do contrato a
+   * partir do mês corrente que ainda não têm registro. Contrato
+   * com término: até o mês do término (ou da rescisão); indefinido:
+   * os próximos 12 meses. São previsão para a família — não são
+   * cobrança, não geram atraso e não entram nos totais.
+   */
+  private scheduledPayments(
+    student: PortalStudentRecord,
+    recorded: PortalPaymentView[],
+    onTimeDiscountCents: number
+  ): PortalPaymentView[] {
+    if (!isCivilDate(student.supportStartDate)) return [];
+    const start = student.supportStartDate;
+    const fields = this.contractFields(student);
+    const info = contractInfoOf(fields, start, todayCivil(new Date(this.now())));
+    if (info.status === "rescindido") return [];
+
+    const recordedKeys = new Set(
+      recorded
+        .filter((p) => !p.isSettlementCharge)
+        .map((p) => monthKey(p.year, p.month))
+    );
+    const todayParts = parseCivilDate(todayCivil(new Date(this.now())))!;
+    const currentKey = monthKey(todayParts.year, todayParts.month);
+    const startKey = monthKeyOf(info.startDate);
+    const lastDate = info.terminatedAt ?? info.endDate;
+    const endKey = lastDate ? monthKeyOf(lastDate) : currentKey + 11;
+
+    const scheduled: PortalPaymentView[] = [];
+    for (
+      let key = Math.max(startKey, currentKey);
+      key <= endKey;
+      key++
+    ) {
+      if (recordedKeys.has(key)) continue;
+      const { year, month } = competenceFromKey(key);
+      if (!isMonthInContract(fields, start, month, year)) continue;
+      const dueDate = dueDateForStudentMonth(
+        start,
+        student.paymentDay,
+        month,
+        year
+      );
+      if (!dueDate) continue;
+      const discount = Math.min(
+        onTimeDiscountCents,
+        student.monthlyPaymentCents
+      );
+      scheduled.push({
+        id: `scheduled-${year}-${String(month).padStart(2, "0")}`,
+        month,
+        year,
+        dueDate,
+        expectedValueCents: student.monthlyPaymentCents,
+        amountDueCents: student.monthlyPaymentCents - discount,
+        paidValueCents: null,
+        paidAtDate: null,
+        status: "scheduled",
+        statusLabel: "Prevista",
+        daysLate: 0,
+        onTimeDiscountCents: discount,
+        discountCents: 0,
+        isSettlementCharge: false,
+        label: null,
+      });
+    }
+    return scheduled;
   }
 
   private toPaymentView(
@@ -405,15 +489,23 @@ export class PortalService {
       : null;
     const onTimeDiscountCents = pricing?.onTimeDiscountCents ?? 0;
     const paymentsRaw = await this.repo.findPaymentsByStudentId(studentId);
-    const payments = this.validPayments(student, paymentsRaw)
-      .map((p) => this.toPaymentView(p, lateFee, onTimeDiscountCents))
-      .sort((a, b) => (a.year - b.year) || (a.month - b.month));
+    const recorded = this.validPayments(student, paymentsRaw).map((p) =>
+      this.toPaymentView(p, lateFee, onTimeDiscountCents)
+    );
+    // Cronograma: competências do contrato ainda sem registro
+    // aparecem como parcelas previstas (a família da pré-matrícula
+    // enxerga os vencimentos futuros; nada aqui é cobrança vencida).
+    const payments = [
+      ...recorded,
+      ...this.scheduledPayments(student, recorded, onTimeDiscountCents),
+    ].sort((a, b) => a.year - b.year || a.month - b.month);
 
     const totals = payments.reduce(
       (acc, p) => {
         if (p.status === "paid") acc.paidCents += p.paidValueCents ?? p.expectedValueCents;
         else if (p.status === "overdue") acc.overdueCents += p.amountDueCents;
-        else acc.openCents += p.amountDueCents;
+        else if (p.status === "pending") acc.openCents += p.amountDueCents;
+        // "scheduled" é previsão futura: não entra em aberto nem atrasado.
         return acc;
       },
       { openCents: 0, overdueCents: 0, paidCents: 0 }
@@ -443,14 +535,20 @@ export class PortalService {
           todayCivil(new Date(this.now()))
         )
       : null;
+    const notStarted = contractInfo?.notStarted ?? summary.notStarted;
     const statusLabel =
       contractInfo?.status === "rescindido"
         ? "Rescindido"
         : contractInfo?.status === "vencido"
           ? "Vencido"
-          : contractInfo?.endDate
-            ? "Vigente"
-            : "Vigente (sem prazo definido)";
+          : notStarted
+            ? `Inicia em ${monthShortLabel(
+                parseCivilDate(contractInfo?.startDate ?? student.supportStartDate)?.year ?? 0,
+                parseCivilDate(contractInfo?.startDate ?? student.supportStartDate)?.month ?? 1
+              )}`
+            : contractInfo?.endDate
+              ? "Vigente"
+              : "Vigente (sem prazo definido)";
 
     await this.repo.logAccess({
       studentIds: [studentId],
@@ -467,8 +565,27 @@ export class PortalService {
         startDate: contractInfo?.startDate ?? student.supportStartDate,
         endDate: contractInfo?.endDate ?? null,
         statusLabel,
+        notStarted,
         monthlyPaymentCents: student.monthlyPaymentCents,
         paymentDay: student.paymentDay,
+        pricingPlan: student.pricingPlan
+          ? {
+              semesterName: student.pricingPlan.semesterName,
+              level: student.pricingPlan.level,
+              months: student.pricingPlan.months,
+              chargedMonthlyCents: student.pricingPlan.chargedMonthlyCents,
+              tableMonthlyCents: student.pricingPlan.tableMonthlyCents,
+              fromTable: student.pricingPlan.fromTable,
+              onTimeDiscountCents,
+              tiers: student.pricingPlan.tiers.map((tier) => ({
+                months: tier.months,
+                monthlyCents: tier.monthlyCents,
+                onTimeCents:
+                  tier.monthlyCents -
+                  Math.min(onTimeDiscountCents, tier.monthlyCents),
+              })),
+            }
+          : null,
       },
       payments,
       publications,

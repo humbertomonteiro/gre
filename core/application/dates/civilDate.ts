@@ -263,6 +263,38 @@ export function monthKeyOf(date: CivilDate): number {
   return monthKey(parts.year, parts.month);
 }
 
+/** Competência (ano/mês) correspondente a uma chave de `monthKey`. */
+export function competenceFromKey(key: number): { year: number; month: number } {
+  return { year: Math.floor(key / 12), month: (key % 12) + 1 };
+}
+
+const MONTH_SHORT_LABELS = [
+  "jan",
+  "fev",
+  "mar",
+  "abr",
+  "mai",
+  "jun",
+  "jul",
+  "ago",
+  "set",
+  "out",
+  "nov",
+  "dez",
+] as const;
+
+/** Rótulo curto de competência para selos (ex.: "jan/2027"). */
+export function monthShortLabel(year: number, month: number): string {
+  return `${MONTH_SHORT_LABELS[month - 1] ?? month}/${year}`;
+}
+
+/** Rótulo curto do mês de uma data civil (ex.: "jan/2027"). */
+export function startMonthShortLabel(date: CivilDate): string {
+  const parts = parseCivilDate(date);
+  if (!parts) return date;
+  return monthShortLabel(parts.year, parts.month);
+}
+
 /**
  * Formata uma data civil em pt-BR sem deslocamento de fuso
  * (ex.: "13 de dezembro de 2026" ou "13/12/2026").

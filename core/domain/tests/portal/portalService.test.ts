@@ -454,7 +454,10 @@ describe("PortalService — sessão e acesso", () => {
       );
     });
     const detail = await service.getStudentDetail(context, "aluno-1");
-    expect(detail.payments.map((p) => p.id)).toEqual(["pag-2", "pag-1"]);
+    // Registros reais primeiro; o restante é o cronograma previsto.
+    expect(
+      detail.payments.filter((p) => p.status !== "scheduled").map((p) => p.id)
+    ).toEqual(["pag-2", "pag-1"]);
     expect(detail.totals.overdueCents).toBe(16000);
     expect(detail.totals.paidCents).toBe(12000);
     await expect(
@@ -485,14 +488,83 @@ describe("PortalService — sessão e acesso", () => {
       });
     });
     const detail = await service.getStudentDetail(context, "aluno-1");
-    expect(detail.payments.map((p) => p.id)).toEqual(["pag-2", "pag-1"]);
+    // Registros reais + cronograma previsto até o término (mar/2027).
+    expect(detail.payments.map((p) => p.id)).toEqual([
+      "pag-2",
+      "pag-1",
+      "scheduled-2027-01",
+      "scheduled-2027-02",
+      "scheduled-2027-03",
+    ]);
     expect(detail.totals.overdueCents).toBe(16000);
-    expect(detail.contract.startDate).toBe("2026-10-01");
     expect(detail.contract.endDate).toBe("2027-03-31");
     expect(detail.contract.statusLabel).toBe("Vigente");
     await expect(
       service.getReceipt(context, "aluno-1", "pag-fora-contrato")
     ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("pré-matrícula: família vê início programado, cronograma previsto e tabela do plano, sem cobrança vencida", async () => {
+    const { service, context } = await login(DEFAULT_LATE_FEE_CONFIG, (repo) => {
+      repo.students[0] = student({
+        supportStartDate: "2027-01-05",
+        monthlyPaymentCents: 14000,
+        contractDurationMonths: 7,
+        contractStartDate: "2027-01-05",
+        contractEndDate: "2027-08-04",
+        pricingPlan: {
+          semesterName: "1º semestre",
+          level: "Educação Infantil",
+          months: 7,
+          tableMonthlyCents: 14000,
+          chargedMonthlyCents: 14000,
+          fromTable: true,
+          tiers: [
+            { months: 1, monthlyCents: 20000 },
+            { months: 2, monthlyCents: 19000 },
+            { months: 3, monthlyCents: 18000 },
+            { months: 4, monthlyCents: 17000 },
+            { months: 5, monthlyCents: 16000 },
+            { months: 6, monthlyCents: 15000 },
+            { months: 7, monthlyCents: 14000 },
+          ],
+        },
+      });
+      repo.payments = [];
+    }, 2000);
+
+    const session = await service.getSessionView(context);
+    expect(session.students[0].notStarted).toBe(true);
+    expect(session.students[0].supportStartDate).toBe("2027-01-05");
+
+    const detail = await service.getStudentDetail(context, "aluno-1");
+    expect(detail.contract.notStarted).toBe(true);
+    expect(detail.contract.statusLabel).toBe("Inicia em jan/2027");
+    // Cronograma completo do contrato: jan–ago/2027, tudo previsto.
+    expect(detail.payments.map((p) => p.id)).toEqual([
+      "scheduled-2027-01",
+      "scheduled-2027-02",
+      "scheduled-2027-03",
+      "scheduled-2027-04",
+      "scheduled-2027-05",
+      "scheduled-2027-06",
+      "scheduled-2027-07",
+      "scheduled-2027-08",
+    ]);
+    expect(detail.payments.every((p) => p.status === "scheduled")).toBe(true);
+    expect(detail.payments[0].dueDate).toBe("2027-01-10");
+    expect(detail.totals).toEqual({
+      openCents: 0,
+      overdueCents: 0,
+      paidCents: 0,
+    });
+    // Tabela do plano para a família conferir (com pagamento em dia).
+    expect(detail.contract.pricingPlan?.tiers).toHaveLength(7);
+    expect(detail.contract.pricingPlan?.tiers[6]).toEqual({
+      months: 7,
+      monthlyCents: 14000,
+      onTimeCents: 12000,
+    });
   });
 
   it("recibo só para mensalidade paga do aluno vinculado", async () => {

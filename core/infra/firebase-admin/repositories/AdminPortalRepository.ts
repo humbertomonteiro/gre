@@ -14,6 +14,7 @@ import type {
   PortalStudentRecord,
   PortalTokenRecord,
 } from "@/core/application/portal/portalRepository";
+import { normalizePricingPlan } from "@/core/application/pricing/pricing";
 
 /**
  * Persistência da Área do Responsável via Admin SDK (somente
@@ -85,6 +86,7 @@ function toStudentRecord(
       typeof data.contractTerminatedAt === "string"
         ? data.contractTerminatedAt
         : null,
+    pricingPlan: normalizePricingPlan(data.pricingPlan),
   };
 }
 

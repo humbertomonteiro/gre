@@ -366,8 +366,16 @@ function pricingPlanSection(ctx: DocumentContext): DocumentSection | null {
     ],
     table: {
       headers: ["Duração", "Mensalidade", "Pagamento em dia"],
+      // A faixa contratada é destacada para a família enxergar o
+      // plano escolhido — e para o recálculo da rescisão ser
+      // explicado a partir desta mesma tabela.
+      highlightRowIndex: plan.tiers.findIndex(
+        (tierRow) => tierRow.months === plan.months
+      ),
       rows: plan.tiers.map((tierRow) => [
-        `${tierRow.months} ${tierRow.months === 1 ? "mês" : "meses"}`,
+        tierRow.months === plan.months
+          ? `${tierRow.months} ${tierRow.months === 1 ? "mês" : "meses"} (contratado)`
+          : `${tierRow.months} ${tierRow.months === 1 ? "mês" : "meses"}`,
         formatCents(tierRow.monthlyCents),
         discountCents !== undefined && discountCents > 0
           ? formatCents(
@@ -419,6 +427,11 @@ function vigencyParagraph(info: ContractInfo): string {
   } else if (info.status === "vencido") {
     sentences.push(
       "O término previsto já foi alcançado; a continuidade do atendimento depende de renovação registrada."
+    );
+  }
+  if (info.notStarted) {
+    sentences.push(
+      "Trata-se de pré-matrícula: as aulas e as cobranças têm início na data de início acima, não havendo mensalidades devidas antes dela."
     );
   }
   sentences.push(
@@ -497,7 +510,7 @@ function buildContrato(ctx: DocumentContext): DocumentModel {
     {
       heading: "7. Da rescisão",
       paragraphs: [
-        "O presente contrato poderá ser rescindido por qualquer das partes, mediante aviso prévio mínimo de 15 (quinze) dias. A rescisão não exonera o CONTRATANTE do pagamento das mensalidades referentes às competências até o mês da rescisão, inclusive, bem como de eventuais valores pendentes. No cancelamento antecipado, o período efetivamente utilizado será recalculado conforme a tabela do plano contratado, e a diferença apurada será cobrada como acerto de rescisão.",
+        "O presente contrato poderá ser rescindido por qualquer das partes, mediante aviso prévio mínimo de 15 (quinze) dias. A rescisão não exonera o CONTRATANTE do pagamento das mensalidades referentes às competências até o mês da rescisão, inclusive, bem como de eventuais valores pendentes. No cancelamento antecipado, o período efetivamente utilizado será recalculado conforme a tabela de preços do plano contratado constante neste contrato (seção \"Plano contratado\"), apurando-se a mensalidade correspondente à duração efetivamente utilizada; a diferença em relação ao valor contratado será cobrada como acerto de rescisão.",
       ],
     },
     {
