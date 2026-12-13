@@ -1,11 +1,18 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { makeCreateUserUseCase } from "../../../core/main/factories/auth/makeCreateUserUseCase";
 import { useRouter } from "next/navigation";
+import { useUser } from "@/app/contexts/UserContext";
+
+const inputClassName =
+  "w-full px-4 py-2 text-gray-700 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition";
+const labelClassName = "block text-sm font-medium text-gray-700 mb-1";
 
 export default function Register() {
   const router = useRouter();
+  const { user, isLoading: sessionLoading } = useUser();
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -13,6 +20,13 @@ export default function Register() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  // Já autenticado: vai direto para o dashboard.
+  useEffect(() => {
+    if (!sessionLoading && user) {
+      router.replace("/dashboard");
+    }
+  }, [sessionLoading, user, router]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -34,7 +48,8 @@ export default function Register() {
       return;
     }
 
-    router.push("/login");
+    // O cadastro já autentica no Firebase Auth: entra direto.
+    router.push("/dashboard");
   };
 
   return (
@@ -44,62 +59,75 @@ export default function Register() {
           Criar Conta
         </h1>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Nome */}
+        <form onSubmit={handleSubmit} method="post" className="space-y-5">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label htmlFor="register-name" className={labelClassName}>
               Nome
             </label>
             <input
+              id="register-name"
+              name="name"
+              autoComplete="name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               type="text"
-              className="w-full px-4 py-2 text-gray-700 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition"
+              className={inputClassName}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "register-error" : undefined}
               required
             />
           </div>
 
-          {/* Email */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label htmlFor="register-email" className={labelClassName}>
               Email
             </label>
             <input
+              id="register-email"
+              name="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               type="email"
-              className="w-full px-4 py-2 text-gray-700 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition"
+              className={inputClassName}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "register-error" : undefined}
               required
             />
           </div>
 
-          {/* Senha */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label htmlFor="register-password" className={labelClassName}>
               Senha
             </label>
             <input
+              id="register-password"
+              name="password"
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               type="password"
-              className="w-full px-4 py-2 text-gray-700 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition"
+              className={inputClassName}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "register-error" : undefined}
               required
             />
           </div>
 
-          {/* Erro */}
           {error && (
-            <p className="text-red-600 text-sm text-center bg-red-50 p-2 rounded-lg border border-red-200">
+            <p
+              id="register-error"
+              role="alert"
+              className="text-red-600 text-sm text-center bg-red-50 p-2 rounded-lg border border-red-200"
+            >
               {error}
             </p>
           )}
 
-          {/* Botão */}
           <button
             disabled={loading}
             type="submit"
-            className={`w-full py-2 rounded-lg text-white font-medium transition-all 
-            ${
+            className={`w-full py-2 rounded-lg text-white font-medium transition-all ${
               loading
                 ? "bg-blue-400 cursor-not-allowed"
                 : "bg-blue-600 hover:bg-blue-700 shadow-lg hover:shadow-xl"
@@ -109,15 +137,14 @@ export default function Register() {
           </button>
         </form>
 
-        {/* Link para login */}
         <p className="text-sm text-gray-600 text-center mt-4">
           Já tem conta?{" "}
-          <span
-            onClick={() => router.push("/login")}
-            className="text-blue-600 font-medium cursor-pointer hover:underline"
+          <Link
+            href="/login"
+            className="text-blue-600 font-medium hover:underline"
           >
             Fazer Login
-          </span>
+          </Link>
         </p>
       </div>
     </div>

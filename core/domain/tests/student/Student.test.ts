@@ -8,7 +8,7 @@ describe("Student Entity", () => {
     userId: "user-123",
     name: "João Silva",
     birthDate: new Date("2010-05-10"),
-    age: 15,
+    classId: "class-1",
     grade: "Sétimo Ano",
     schoolName: "Escola Modelo",
     guardianName: "Maria Silva",

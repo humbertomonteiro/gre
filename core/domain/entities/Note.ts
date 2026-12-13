@@ -1,5 +1,5 @@
 import { NoteProps } from "../../types/entities/noteTypes";
-import { Result, AppError } from "../../errors";
+import { Result } from "../../errors";
 import { NoteError } from "../../errors/NoteError";
 
 export class Note {

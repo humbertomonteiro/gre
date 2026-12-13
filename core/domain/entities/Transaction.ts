@@ -25,6 +25,9 @@ export class Transaction {
     const updatedProps: TransactionProps = {
       ...this.props,
       ...updates,
+      // Identidade e dono nunca mudam numa atualização.
+      id: this.props.id,
+      userId: this.props.userId,
       updatedAt: new Date(),
     };
 

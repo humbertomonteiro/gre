@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { X, Save, Edit, Clock, Users, Calendar } from "lucide-react";
 import { ClassEntity } from "@/core/domain/entities";
 import { ClassProps } from "@/core/types/entities";
@@ -26,11 +26,16 @@ export default function ClassDetailsCard({
   const [editedClass, setEditedClass] = useState<ClassProps>(classItem.toDTO());
   const [isLoading, setIsLoading] = useState(false);
 
-  // Reset form quando o classItem muda
-  useEffect(() => {
+  // Reset do formulário quando a turma/modo muda (ajuste durante a
+  // renderização, padrão recomendado pelo React em vez de useEffect).
+  const [prevClassItem, setPrevClassItem] = useState(classItem);
+  const [prevMode, setPrevMode] = useState(mode);
+  if (classItem !== prevClassItem || mode !== prevMode) {
+    setPrevClassItem(classItem);
+    setPrevMode(mode);
     setEditedClass(classItem.toDTO());
     setIsEditing(mode === "edit");
-  }, [classItem, mode]);
+  }
 
   if (!isOpen) return null;
 

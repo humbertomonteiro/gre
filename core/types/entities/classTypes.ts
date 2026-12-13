@@ -10,7 +10,9 @@ export interface ClassProps {
   updatedAt?: Date;
 }
 
-export type UpdateClassProps = Partial<ClassProps>;
+export type UpdateClassProps = Partial<
+  Omit<ClassProps, "id" | "userId" | "createdAt" | "updatedAt">
+>;
 
 export interface ClassRepository {
   save(classEntity: ClassEntity): Promise<void>;

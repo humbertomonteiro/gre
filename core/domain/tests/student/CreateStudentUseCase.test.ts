@@ -1,11 +1,15 @@
 import { CreateStudentUseCase } from "../../use-cases/student/CreateStudentUseCase";
 import { Student } from "../../entities";
 import { StudentError, AppError } from "../../../errors";
-import { GRADES } from "../../../types/entities";
+import { Grade, GRADES, StudentRepository } from "../../../types/entities";
 
 // Mock do repositório
-const mockStudentRepository = {
+const mockStudentRepository: jest.Mocked<StudentRepository> = {
   save: jest.fn(),
+  findById: jest.fn(),
+  findByUserId: jest.fn(),
+  delete: jest.fn(),
+  update: jest.fn(),
 };
 
 describe("CreateStudentUseCase", () => {
@@ -16,7 +20,7 @@ describe("CreateStudentUseCase", () => {
     userId: "user-123",
     name: "João da Silva",
     birthDate: new Date("2015-06-10"),
-    age: 10,
+    classId: "class-1",
     grade: GRADES[2], // "Primeiro Ano"
     schoolName: "Escola Alegria",
     guardianName: "Maria Silva",
@@ -30,7 +34,7 @@ describe("CreateStudentUseCase", () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    useCase = new CreateStudentUseCase(mockStudentRepository as any);
+    useCase = new CreateStudentUseCase(mockStudentRepository);
   });
 
   it("deve criar um estudante com sucesso", async () => {
@@ -55,7 +59,10 @@ describe("CreateStudentUseCase", () => {
   });
 
   it("deve retornar erro se o grade for inválido", async () => {
-    const invalidData = { ...validStudentData, grade: "Oitavo Ano" as any };
+    const invalidData = {
+      ...validStudentData,
+      grade: "Oitavo Ano" as unknown as Grade,
+    };
 
     const result = await useCase.execute(invalidData);
 
