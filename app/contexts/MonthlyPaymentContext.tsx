@@ -27,6 +27,12 @@ export interface StudentPaymentView {
   computedStatus: PaymentStatus | "future";
   dueDate: Date;
   expectedValue: number;
+  /** Dias corridos em atraso (0 se não estiver atrasado ou sem registro) */
+  daysLate: number;
+  /** Meses corridos em atraso, usado no cálculo da multa (0 se não estiver atrasado) */
+  monthsLate: number;
+  /** Valor atualmente devido (já com a multa por atraso, quando aplicável) */
+  amountDue: number;
 }
 
 interface MonthlyPaymentContextType {
@@ -119,8 +125,8 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   const monthView = useMemo<StudentPaymentView[]>(() => {
     return students
       .map((student) => {
-        const payment =
-          records.find((r) => r.studentId === student.id)?.toDTO() ?? null;
+        const record = records.find((r) => r.studentId === student.id) ?? null;
+        const payment = record?.toDTO() ?? null;
         const dueDay = student.paymentDay;
         const computedStatus = computeStatus(payment, viewMonth, viewYear, dueDay);
         const dueDate = new Date(viewYear, viewMonth - 1, dueDay);
@@ -130,6 +136,9 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
           computedStatus,
           dueDate,
           expectedValue: student.monthlyPayment,
+          daysLate: record?.daysLate() ?? 0,
+          monthsLate: record?.monthsLate() ?? 0,
+          amountDue: record?.amountDue() ?? student.monthlyPayment,
         };
       })
       .sort((a, b) => a.student.paymentDay - b.student.paymentDay);

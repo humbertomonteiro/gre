@@ -1,9 +1,9 @@
 import { MonthlyPayment } from "../../entities";
 import { Result, AppError } from "../../../errors";
-import { FirebaseMonthlyPaymentRepository } from "../../../infra/firebase/repositories/FirebaseMonthlyPaymentRepository";
+import { MonthlyPaymentRepository } from "../../../types/entities";
 
 export class GetOverduePaymentsUseCase {
-  constructor(private readonly repo: FirebaseMonthlyPaymentRepository) {}
+  constructor(private readonly repo: MonthlyPaymentRepository) {}
 
   async execute(userId: string): Promise<Result<MonthlyPayment[]>> {
     try {

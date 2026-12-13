@@ -18,6 +18,9 @@ import {
   PaymentStatus,
   RegisterPaymentInput,
   UpdatePaymentInput,
+  MonthlyPaymentRepository,
+  PaymentReminderLog,
+  ReminderType,
 } from "./monthlyPaymentTypes";
 
 export type {
@@ -39,6 +42,9 @@ export type {
   PaymentStatus,
   RegisterPaymentInput,
   UpdatePaymentInput,
+  MonthlyPaymentRepository,
+  PaymentReminderLog,
+  ReminderType,
 };
 
 export { GRADES };

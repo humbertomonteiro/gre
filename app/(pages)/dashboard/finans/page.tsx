@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CheckCircle,
-  Clock,
   AlertCircle,
   DollarSign,
   TrendingUp,
@@ -14,7 +13,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { useMonthlyPayment, StudentPaymentView } from "@/app/contexts/MonthlyPaymentContext";
-import { PaymentStatus } from "@/core/types/entities";
+import { ComputedStatus, STATUS_CONFIG } from "@/app/components/paymentStatusConfig";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -27,18 +26,6 @@ function currency(v: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
 }
 
-type ComputedStatus = PaymentStatus | "future";
-
-const STATUS_CONFIG: Record<
-  ComputedStatus,
-  { label: string; bg: string; text: string; icon: React.ReactNode }
-> = {
-  paid:    { label: "Pago",     bg: "bg-green-100", text: "text-green-700", icon: <CheckCircle className="w-3.5 h-3.5" /> },
-  pending: { label: "Pendente", bg: "bg-amber-100",  text: "text-amber-700",  icon: <Clock className="w-3.5 h-3.5" /> },
-  overdue: { label: "Atrasado", bg: "bg-red-100",   text: "text-red-700",   icon: <AlertCircle className="w-3.5 h-3.5" /> },
-  future:  { label: "Previsto", bg: "bg-slate-100", text: "text-slate-500", icon: <Clock className="w-3.5 h-3.5" /> },
-};
-
 // ─── modal de pagamento ───────────────────────────────────────────────────────
 
 interface PaymentModalProps {
@@ -48,12 +35,12 @@ interface PaymentModalProps {
 
 function PaymentModal({ item, onClose }: PaymentModalProps) {
   const { registerPayment, updatePayment } = useMonthlyPayment();
-  const { student, payment, expectedValue } = item;
+  const { student, payment, expectedValue, computedStatus, amountDue, daysLate } = item;
 
   const isEdit = !!payment;
 
   const [paidValue, setPaidValue] = useState(
-    String(payment?.paidValue ?? expectedValue)
+    String(payment?.paidValue ?? (computedStatus === "overdue" ? amountDue : expectedValue))
   );
   const [paidAt, setPaidAt] = useState(
     payment?.paidAt
@@ -133,6 +120,15 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
               </p>
             </div>
           </div>
+
+          {computedStatus === "overdue" && (
+            <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+              <p className="text-xs font-medium text-red-700">
+                Atrasado há {daysLate} dia{daysLate === 1 ? "" : "s"} · Valor
+                atual (sem desconto de pontualidade): {currency(amountDue)}
+              </p>
+            </div>
+          )}
 
           {/* Valor pago */}
           <div>
@@ -229,7 +225,7 @@ function PaymentRow({
   onRegister: () => void;
   onEdit: () => void;
 }) {
-  const { student, payment, computedStatus, dueDate, expectedValue } = item;
+  const { student, payment, computedStatus, dueDate, expectedValue, daysLate, amountDue } = item;
   const cfg = STATUS_CONFIG[computedStatus];
 
   return (
@@ -262,6 +258,11 @@ function PaymentRow({
         {payment?.paidValue !== undefined && payment.paidValue !== expectedValue && (
           <p className={`text-xs font-semibold ${payment.paidValue > expectedValue ? "text-amber-600" : "text-green-600"}`}>
             Pago: {currency(payment.paidValue)}
+          </p>
+        )}
+        {computedStatus === "overdue" && (
+          <p className="text-xs font-semibold text-red-600">
+            {daysLate}d atraso · {currency(amountDue)}
           </p>
         )}
       </div>

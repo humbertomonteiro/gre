@@ -14,16 +14,24 @@ import {
   Trash2,
   Plus,
   Printer,
+  Wallet,
 } from "lucide-react";
 import { Student } from "@/core/domain/entities";
 import { StudentProps, GRADES, Grade } from "@/core/types/entities";
 import { useClasse } from "@/app/contexts/ClassesContext";
 import { useStudent } from "../contexts/StudentsContext";
 import { useNotes } from "../contexts/NotesContext";
+import { usePaymentHistory } from "../contexts/usePaymentHistory";
+import { STATUS_CONFIG } from "./paymentStatusConfig";
 import { makeUpdateStudentUseCase } from "@/core/main/factories/student/makeUpdateStudentUseCase";
 import { useRouter } from "next/navigation";
 
-type Tab = "dados" | "anotacoes";
+type Tab = "dados" | "anotacoes" | "pagamentos";
+
+const MONTHS_SHORT = [
+  "Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+  "Jul", "Ago", "Set", "Out", "Nov", "Dez",
+];
 
 interface StudentDetailsCardProps {
   student: Student;
@@ -43,6 +51,7 @@ export default function StudentDetailsCard({
   const { updateStudent } = useStudent();
   const { notes, isLoading: notesLoading, loadNotes, addNote, removeNote } =
     useNotes();
+  const { history, isLoading: historyLoading, loadHistory } = usePaymentHistory();
 
   const [activeTab, setActiveTab] = useState<Tab>("dados");
   const [isEditing, setIsEditing] = useState(mode === "edit");
@@ -66,6 +75,9 @@ export default function StudentDetailsCard({
   useEffect(() => {
     if (isOpen && activeTab === "anotacoes") {
       loadNotes(student.id);
+    }
+    if (isOpen && activeTab === "pagamentos") {
+      loadHistory(student.id);
     }
   }, [isOpen, activeTab, student.id]);
 
@@ -217,6 +229,20 @@ export default function StudentDetailsCard({
                   {notes.length}
                 </span>
               )}
+            </button>
+            <button
+              onClick={() => {
+                setActiveTab("pagamentos");
+                loadHistory(student.id);
+              }}
+              className={`flex items-center gap-2 py-3 px-4 text-sm font-medium border-b-2 transition-colors ${
+                activeTab === "pagamentos"
+                  ? "border-blue-600 text-blue-600"
+                  : "border-transparent text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              <Wallet className="w-4 h-4" />
+              Pagamentos
             </button>
           </div>
         )}
@@ -422,7 +448,7 @@ export default function StudentDetailsCard({
                 </div>
               )}
             </div>
-          ) : (
+          ) : activeTab === "anotacoes" ? (
             /* ── VIEW MODE: ANOTAÇÕES ── */
             <div className="space-y-4">
               {/* Formulário para nova anotação */}
@@ -497,6 +523,59 @@ export default function StudentDetailsCard({
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+          ) : (
+            /* ── VIEW MODE: PAGAMENTOS ── */
+            <div className="space-y-3">
+              {historyLoading ? (
+                <div className="text-center py-8 text-slate-400 text-sm">
+                  Carregando histórico...
+                </div>
+              ) : history.length === 0 ? (
+                <div className="text-center py-8">
+                  <Wallet className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                  <p className="text-slate-400 text-sm">
+                    Nenhum pagamento registrado ainda.
+                  </p>
+                </div>
+              ) : (
+                history.map((payment) => {
+                  const cfg = STATUS_CONFIG[payment.status];
+                  return (
+                    <div
+                      key={payment.id}
+                      className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-slate-800">
+                          {MONTHS_SHORT[payment.month - 1]}/{payment.year}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Esperado: {formatCurrency(payment.expectedValue)}
+                          {payment.paidValue !== undefined &&
+                            ` · Pago: ${formatCurrency(payment.paidValue)}`}
+                        </p>
+                        {payment.paidAt && (
+                          <p className="text-xs text-slate-400 mt-0.5">
+                            Pago em {formatDate(payment.paidAt)}
+                          </p>
+                        )}
+                        {payment.notes && (
+                          <p className="text-xs text-slate-400 mt-0.5 italic">
+                            {payment.notes}
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${cfg.bg} ${cfg.text} shrink-0`}
+                      >
+                        {cfg.icon}
+                        {cfg.label}
+                      </span>
+                    </div>
+                  );
+                })
               )}
             </div>
           )}

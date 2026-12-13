@@ -1,10 +1,9 @@
 import { MonthlyPayment } from "../../entities";
 import { Result, AppError } from "../../../errors";
-import { FirebaseMonthlyPaymentRepository } from "../../../infra/firebase/repositories/FirebaseMonthlyPaymentRepository";
-import { MonthlyPaymentProps } from "../../../types/entities";
+import { MonthlyPaymentProps, MonthlyPaymentRepository } from "../../../types/entities";
 
 export class UpsertMonthlyPaymentUseCase {
-  constructor(private readonly repo: FirebaseMonthlyPaymentRepository) {}
+  constructor(private readonly repo: MonthlyPaymentRepository) {}
 
   async execute(props: MonthlyPaymentProps): Promise<Result<MonthlyPayment>> {
     const result = MonthlyPayment.create(props);

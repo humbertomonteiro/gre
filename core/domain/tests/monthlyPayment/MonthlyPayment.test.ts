@@ -1,0 +1,145 @@
+import { MonthlyPayment } from "../../entities";
+import { MonthlyPaymentProps } from "../../../types/entities";
+
+function makePayment(overrides: Partial<MonthlyPaymentProps> = {}) {
+  const props: MonthlyPaymentProps = {
+    id: "p1",
+    studentId: "s1",
+    userId: "user-1",
+    month: 3,
+    year: 2026,
+    dueDay: 10,
+    expectedValue: 200,
+    status: "pending",
+    createdAt: new Date(),
+    ...overrides,
+  };
+  const result = MonthlyPayment.create(props);
+  if (!result.isSuccess) throw result.error;
+  return result.value!;
+}
+
+describe("MonthlyPayment Entity", () => {
+  it("cria um pagamento válido com sucesso", () => {
+    const result = MonthlyPayment.create({
+      id: "p1",
+      studentId: "s1",
+      userId: "user-1",
+      month: 3,
+      year: 2026,
+      dueDay: 10,
+      expectedValue: 200,
+      status: "pending",
+      createdAt: new Date(),
+    });
+
+    expect(result.isSuccess).toBe(true);
+    expect(result.value).toBeInstanceOf(MonthlyPayment);
+  });
+
+  describe("cálculo da multa por atraso", () => {
+    it("calculateMonthsLate/calculateAmountDue seguem a regra de +R$20 por mês corrido em aberto", () => {
+      const overdueSince = new Date(2026, 0, 10); // venceu em 10/01/2026
+
+      // Mesmo mês do vencimento → 1º mês de atraso → +20
+      expect(
+        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(2026, 0, 20))
+      ).toBe(1);
+      expect(MonthlyPayment.calculateAmountDue(200, 1)).toBe(220);
+
+      // Virou para fevereiro ainda em aberto → 2º mês → +40
+      expect(
+        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(2026, 1, 5))
+      ).toBe(2);
+      expect(MonthlyPayment.calculateAmountDue(200, 2)).toBe(240);
+
+      // Virou para março ainda em aberto → 3º mês → +60
+      expect(
+        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(2026, 2, 1))
+      ).toBe(3);
+      expect(MonthlyPayment.calculateAmountDue(200, 3)).toBe(260);
+    });
+
+    it("amountDue() reflete a multa acumulada para um pagamento overdue", () => {
+      const payment = makePayment({
+        status: "overdue",
+        overdueSince: new Date(2026, 0, 10),
+      });
+
+      expect(payment.amountDue(new Date(2026, 2, 1))).toBe(260);
+      expect(payment.monthsLate(new Date(2026, 2, 1))).toBe(3);
+    });
+
+    it("daysLate() conta os dias corridos desde overdueSince", () => {
+      const payment = makePayment({
+        status: "overdue",
+        overdueSince: new Date(2026, 2, 10),
+      });
+
+      expect(payment.daysLate(new Date(2026, 2, 15))).toBe(5);
+    });
+
+    it("daysLate/monthsLate/amountDue retornam neutro quando não está atrasado", () => {
+      const pending = makePayment({ status: "pending" });
+      expect(pending.daysLate()).toBe(0);
+      expect(pending.monthsLate()).toBe(0);
+      expect(pending.amountDue()).toBe(200);
+
+      const paid = makePayment({ status: "paid", paidValue: 180 });
+      expect(paid.amountDue()).toBe(180);
+    });
+  });
+
+  describe("determineReminderType", () => {
+    it("retorna 'upcoming' exatamente 2 dias antes do vencimento", () => {
+      const payment = makePayment({ dueDay: 17, status: "pending" });
+      expect(payment.determineReminderType(new Date(2026, 2, 15))).toBe(
+        "upcoming"
+      );
+    });
+
+    it("não repete o lembrete 'upcoming' se já foi enviado", () => {
+      const payment = makePayment({
+        dueDay: 17,
+        status: "pending",
+        reminders: { upcomingSentAt: new Date(2026, 2, 15) },
+      });
+      expect(
+        payment.determineReminderType(new Date(2026, 2, 15))
+      ).toBeNull();
+    });
+
+    it("retorna 'dueToday' no dia do vencimento", () => {
+      const payment = makePayment({ dueDay: 15, status: "pending" });
+      expect(payment.determineReminderType(new Date(2026, 2, 15))).toBe(
+        "dueToday"
+      );
+    });
+
+    it("retorna 'overdue' uma vez por dia enquanto o pagamento estiver atrasado", () => {
+      const payment = makePayment({
+        status: "overdue",
+        overdueSince: new Date(2026, 2, 10),
+      });
+      expect(payment.determineReminderType(new Date(2026, 2, 15))).toBe(
+        "overdue"
+      );
+    });
+
+    it("não reenvia o lembrete de atraso no mesmo dia", () => {
+      const payment = makePayment({
+        status: "overdue",
+        overdueSince: new Date(2026, 2, 10),
+        reminders: { lastOverdueReminderDate: "2026-03-15" },
+      });
+      expect(
+        payment.determineReminderType(new Date(2026, 2, 15))
+      ).toBeNull();
+    });
+
+    it("retorna null para pagamentos já pagos", () => {
+      const payment = makePayment({ status: "paid", paidValue: 200 });
+      expect(payment.determineReminderType(new Date(2026, 2, 15))).toBeNull();
+    });
+  });
+});

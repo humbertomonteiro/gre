@@ -12,7 +12,11 @@ import {
 import { db } from "../config";
 import { MonthlyPayment } from "@/core/domain/entities";
 import { AppError } from "@/core/errors";
-import { MonthlyPaymentProps, UpdatePaymentInput } from "@/core/types/entities";
+import {
+  MonthlyPaymentProps,
+  MonthlyPaymentRepository,
+  UpdatePaymentInput,
+} from "@/core/types/entities";
 
 function convertToDate(data: unknown): unknown {
   if (data === null || data === undefined) return data;
@@ -27,7 +31,9 @@ function convertToDate(data: unknown): unknown {
   return data;
 }
 
-export class FirebaseMonthlyPaymentRepository {
+export class FirebaseMonthlyPaymentRepository
+  implements MonthlyPaymentRepository
+{
   private col = "monthlyPayments";
 
   async save(payment: MonthlyPayment): Promise<void> {

@@ -1,0 +1,88 @@
+import { NextResponse } from "next/server";
+import { MonthlyPayment, Student } from "@/core/domain/entities";
+import { AdminMonthlyPaymentRepository } from "@/core/infra/firebase-admin/repositories/AdminMonthlyPaymentRepository";
+import { makeAdminStudentRepository } from "@/core/main/factories/student/admin/makeAdminStudentRepository";
+import { makeAdminEnsureMonthlyPaymentRecordsUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminEnsureMonthlyPaymentRecordsUseCase";
+import { makeAdminRecalculateOverdueStatusUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminRecalculateOverdueStatusUseCase";
+import { makeAdminSendPaymentRemindersUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminSendPaymentRemindersUseCase";
+
+// Requer Node.js (Firebase Admin SDK não roda em Edge runtime).
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/**
+ * Robô diário (Vercel Cron): garante o registro de mensalidade do mês
+ * corrente para todo aluno, transiciona pendente→atrasado quando vence, e
+ * dispara os lembretes de WhatsApp (2 dias antes, no dia, e diariamente
+ * enquanto atrasado).
+ */
+export async function GET(request: Request) {
+  const authHeader = request.headers.get("authorization");
+  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    return new NextResponse("Unauthorized", { status: 401 });
+  }
+
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const year = now.getFullYear();
+
+  const studentRepo = makeAdminStudentRepository();
+  const paymentRepo = new AdminMonthlyPaymentRepository();
+  const ensureUseCase = makeAdminEnsureMonthlyPaymentRecordsUseCase();
+  const recalculateUseCase = makeAdminRecalculateOverdueStatusUseCase();
+  const sendRemindersUseCase = makeAdminSendPaymentRemindersUseCase();
+
+  const allStudents = await studentRepo.findAll();
+  const studentsByUser = new Map<string, Student[]>();
+  for (const student of allStudents) {
+    const list = studentsByUser.get(student.userId) ?? [];
+    list.push(student);
+    studentsByUser.set(student.userId, list);
+  }
+
+  let usersProcessed = 0;
+  let remindersSent = 0;
+  const errors: string[] = [];
+
+  for (const [userId, students] of studentsByUser) {
+    try {
+      await ensureUseCase.execute(userId, students, month, year);
+
+      const currentMonthPayments = await paymentRepo.findByUserAndMonth(
+        userId,
+        month,
+        year
+      );
+      await recalculateUseCase.execute(currentMonthPayments, now);
+
+      const [refreshedCurrentMonth, overduePayments] = await Promise.all([
+        paymentRepo.findByUserAndMonth(userId, month, year),
+        paymentRepo.findOverdueByUser(userId),
+      ]);
+
+      const paymentsById = new Map<string, MonthlyPayment>();
+      for (const payment of [...refreshedCurrentMonth, ...overduePayments]) {
+        paymentsById.set(payment.id, payment);
+      }
+
+      const studentsById = new Map(students.map((s) => [s.id, s]));
+      const sendResult = await sendRemindersUseCase.execute(
+        [...paymentsById.values()],
+        studentsById,
+        now
+      );
+
+      if (!sendResult.isSuccess) {
+        throw new Error(sendResult.error?.message ?? "Erro ao enviar lembretes");
+      }
+
+      remindersSent += sendResult.value?.sent ?? 0;
+      usersProcessed++;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      errors.push(`userId=${userId}: ${msg}`);
+    }
+  }
+
+  return NextResponse.json({ ok: true, usersProcessed, remindersSent, errors });
+}

@@ -1,9 +1,8 @@
 import { Result, AppError } from "../../../errors";
-import { FirebaseMonthlyPaymentRepository } from "../../../infra/firebase/repositories/FirebaseMonthlyPaymentRepository";
-import { UpdatePaymentInput } from "../../../types/entities";
+import { MonthlyPaymentRepository, UpdatePaymentInput } from "../../../types/entities";
 
 export class UpdateMonthlyPaymentUseCase {
-  constructor(private readonly repo: FirebaseMonthlyPaymentRepository) {}
+  constructor(private readonly repo: MonthlyPaymentRepository) {}
 
   async execute(
     id: string,
