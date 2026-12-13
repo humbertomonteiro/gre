@@ -201,6 +201,59 @@ describe("buildMonthView (visão financeira do mês)", () => {
     const { views } = buildMonthView([student], [record], 12, 2026, NOW);
     expect(views[0].expectedValueCents).toBe(18000);
   });
+
+  describe("pré-matrícula (início em janeiro/2027)", () => {
+    const preEnrolled = () => makeStudent("s2027", "2027-01-05", 10);
+
+    it("dezembro/2026: sem cobrança, aluno em notStartedStudents", () => {
+      const { views, notStartedStudents } = buildMonthView(
+        [preEnrolled()],
+        [],
+        12,
+        2026,
+        NOW
+      );
+      expect(views).toEqual([]);
+      expect(notStartedStudents.map((s) => s.id)).toEqual(["s2027"]);
+    });
+
+    it("janeiro/2027 visto de dezembro: mensalidade prevista, sem atraso", () => {
+      const { views, notStartedStudents } = buildMonthView(
+        [preEnrolled()],
+        [],
+        1,
+        2027,
+        NOW
+      );
+      expect(notStartedStudents).toEqual([]);
+      expect(views).toHaveLength(1);
+      expect(views[0].computedStatus).toBe("future");
+      expect(views[0].dueDate).toBe("2027-01-10");
+      expect(views[0].daysLate).toBe(0);
+      expect(views[0].amountDueCents).toBe(20000);
+    });
+
+    it("virada automática: no dia do vencimento em janeiro é pendente, não atrasado", () => {
+      const onDueDay = new Date(Date.UTC(2027, 0, 10, 12)); // 10/01/2027
+      const { views } = buildMonthView([preEnrolled()], [], 1, 2027, onDueDay);
+      expect(views[0].computedStatus).toBe("pending");
+      expect(views[0].daysLate).toBe(0);
+
+      const dayAfter = new Date(Date.UTC(2027, 0, 11, 12)); // 11/01/2027
+      const overdue = buildMonthView([preEnrolled()], [], 1, 2027, dayAfter);
+      expect(overdue.views[0].computedStatus).toBe("overdue");
+    });
+
+    it("notificações de dezembro não incluem a pré-matrícula", () => {
+      const { overdueItems, pendingTodayItems } = buildNotificationViews(
+        [preEnrolled()],
+        [],
+        NOW
+      );
+      expect(overdueItems).toEqual([]);
+      expect(pendingTodayItems).toEqual([]);
+    });
+  });
 });
 
 describe("buildNotificationViews (notificações independentes da navegação)", () => {

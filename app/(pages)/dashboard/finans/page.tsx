@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useMonthlyPayment, StudentPaymentView } from "@/app/contexts/MonthlyPaymentContext";
 import { useStudent } from "@/app/contexts/StudentsContext";
+import type { Student } from "@/core/domain/entities";
 import { ComputedStatus, STATUS_CONFIG } from "@/app/components/paymentStatusConfig";
 import Modal from "@/app/components/ui/Modal";
 import FormField, { inputClassName, inputWithIconClassName } from "@/app/components/ui/FormField";
@@ -69,6 +70,17 @@ function startMonthLabel(supportStartDate: string) {
   const parts = parseCivilDate(supportStartDate);
   if (!parts) return supportStartDate;
   return `${MONTHS[parts.month - 1].toLowerCase()} de ${parts.year}`;
+}
+
+/**
+ * Como descrever o início de um aluno fora da competência exibida:
+ * pré-matrícula (início ainda no futuro) usa "inicia em"; aluno que
+ * já começou usa "começou em".
+ */
+function startDescription(student: Student) {
+  return student.isPreEnrollment()
+    ? `${student.name} (inicia em ${startMonthLabel(student.supportStartDate)} — pré-matrícula)`
+    : `${student.name} (começou em ${startMonthLabel(student.supportStartDate)})`;
 }
 
 // ─── modal de pagamento ───────────────────────────────────────────────────────
@@ -918,13 +930,7 @@ export default function FinancePage() {
               <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
                 <p className="text-sm text-slate-600">
                   Não aparecem neste mês:{" "}
-                  {notStartedStudents
-                    .map(
-                      (s) =>
-                        `${s.name} (começou em ${startMonthLabel(s.supportStartDate)})`
-                    )
-                    .join(", ")}
-                  .
+                  {notStartedStudents.map(startDescription).join(", ")}.
                 </p>
               </div>
             )}
@@ -984,8 +990,10 @@ export default function FinancePage() {
                     title="Nenhuma mensalidade neste mês"
                     description={
                       notStartedStudents.length === 1
-                        ? `${notStartedStudents[0].name} começou em ${startMonthLabel(notStartedStudents[0].supportStartDate)} — não há mensalidades antes disso.`
-                        : `Os alunos cadastrados começaram a partir de ${startMonthLabel(
+                        ? notStartedStudents[0].isPreEnrollment()
+                          ? `${notStartedStudents[0].name} inicia em ${startMonthLabel(notStartedStudents[0].supportStartDate)} (pré-matrícula) — as cobranças começam no mês de início.`
+                          : `${notStartedStudents[0].name} começou em ${startMonthLabel(notStartedStudents[0].supportStartDate)} — não há mensalidades antes disso.`
+                        : `Os alunos cadastrados começam a partir de ${startMonthLabel(
                             notStartedStudents
                               .map((s) => s.supportStartDate)
                               .sort()[0]

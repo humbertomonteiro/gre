@@ -528,6 +528,37 @@ describe("tabelas de preços nos documentos", () => {
     expect(text).not.toContain(GAP);
   });
 
+  it("tabela completa do nível com a faixa contratada destacada e rescisão referenciando a tabela", () => {
+    const doc = buildDocument("contrato", ctx({ student: planStudent }));
+    const section = doc.sections.find((s) => s.heading === "Plano contratado")!;
+    const table = section.table!;
+
+    // Tabela completa da EI no 1º semestre: 1–7 meses, com a
+    // coluna de pagamento em dia (R$ 20 a menos em cada faixa).
+    expect(table.headers).toEqual(["Duração", "Mensalidade", "Pagamento em dia"]);
+    expect(table.rows).toHaveLength(7);
+    expect(table.rows[0]).toEqual([
+      "1 mês",
+      formatCents(20000),
+      formatCents(18000),
+    ]);
+    expect(table.rows[6]).toEqual([
+      "7 meses (contratado)",
+      formatCents(14000),
+      formatCents(12000),
+    ]);
+    expect(table.highlightRowIndex).toBe(6);
+
+    const text = sectionsText(doc);
+    // Cláusula de rescisão amarrada à tabela do contrato.
+    expect(text).toContain(
+      "recalculado conforme a tabela de preços do plano contratado constante neste contrato"
+    );
+    // Pré-matrícula: vigência futura explicitada no documento.
+    expect(text).toContain("Trata-se de pré-matrícula");
+    expect(text).toContain("5 de janeiro de 2027");
+  });
+
   it("contrato sem configuração de preços mostra lacuna nas cláusulas", () => {
     const doc = buildDocument(
       "contrato",

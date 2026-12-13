@@ -29,6 +29,28 @@ export interface PortalStudentSummary {
   grade: string;
   className: string | null;
   classTime: string | null;
+  /** Início do atendimento (data civil). */
+  supportStartDate: string;
+  /** Pré-matrícula: o atendimento ainda não começou. */
+  notStarted: boolean;
+}
+
+/** Tabela de preços do plano contratado, para a família conferir. */
+export interface PortalPricingPlanView {
+  semesterName: string;
+  level: string;
+  /** Duração contratada (meses) — a faixa destacada na tabela. */
+  months: number;
+  /** Mensalidade cobrada do aluno (centavos). */
+  chargedMonthlyCents: number;
+  /** Mensalidade da tabela para a duração contratada (centavos). */
+  tableMonthlyCents: number;
+  /** A mensalidade cobrada veio da tabela (sem ajuste manual). */
+  fromTable: boolean;
+  /** Desconto de pontualidade vigente (centavos). */
+  onTimeDiscountCents: number;
+  /** Tabela completa do nível/semestre do aluno. */
+  tiers: Array<{ months: number; monthlyCents: number; onTimeCents: number }>;
 }
 
 export interface PortalContractView {
@@ -36,10 +58,14 @@ export interface PortalContractView {
   startDate: string;
   /** Término do contrato quando houver duração definida; null = vigente/indefinido. */
   endDate: string | null;
-  /** Status legível: "Vigente", "Vencido", "Rescindido" ou "Indefinido". */
+  /** Status legível: "Vigente", "Vencido", "Rescindido" ou "Inicia em jan/2027". */
   statusLabel: string;
+  /** Pré-matrícula: o contrato ainda não começou. */
+  notStarted: boolean;
   monthlyPaymentCents: number;
   paymentDay: number;
+  /** Plano de preços contratado (tabela), quando houver. */
+  pricingPlan: PortalPricingPlanView | null;
 }
 
 export interface PortalPaymentView {
@@ -52,7 +78,7 @@ export interface PortalPaymentView {
   amountDueCents: number;
   paidValueCents: number | null;
   paidAtDate: string | null;
-  status: "paid" | "pending" | "overdue";
+  status: "paid" | "pending" | "overdue" | "scheduled";
   statusLabel: string;
   daysLate: number;
   /** Desconto de pontualidade disponível enquanto em dia (centavos). */

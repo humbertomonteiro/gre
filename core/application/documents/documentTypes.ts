@@ -30,6 +30,8 @@ export interface DocumentTable {
   rows: string[][];
   /** Linha de total exibida ao final da tabela. */
   total?: { label: string; value: string };
+  /** Índice da linha a destacar (ex.: faixa contratada na tabela de preços). */
+  highlightRowIndex?: number;
 }
 
 export interface DocumentSection {

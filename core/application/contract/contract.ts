@@ -77,6 +77,8 @@ export interface ContractInfo {
   daysToEnd: number | null;
   /** Vence em até 30 dias (ou já venceu sem renovação). */
   needsAttention: boolean;
+  /** O contrato ainda não começou (pré-matrícula: início futuro). */
+  notStarted: boolean;
 }
 
 export function isContractDuration(value: unknown): value is ContractDurationMonths {
@@ -201,6 +203,9 @@ export function contractInfoOf(
 ): ContractInfo {
   const normalized = normalizeContractFields(fields, supportStartDate, today);
   const status = normalized.contractStatus;
+  const notStarted =
+    status !== "rescindido" &&
+    compareCivilDates(today, normalized.contractStartDate) < 0;
   const daysToEnd =
     normalized.contractEndDate && status !== "rescindido"
       ? diffDaysCivil(normalized.contractEndDate, today)
@@ -214,9 +219,13 @@ export function contractInfoOf(
     terminationReason: normalized.contractTerminationReason,
     renewals: normalized.contractRenewals,
     daysToEnd,
+    // Contrato que ainda não começou nunca pede atenção de
+    // vencimento: ele é uma pré-matrícula, não uma cobrança.
     needsAttention:
-      status === "vencido" ||
-      (daysToEnd !== null && daysToEnd >= 0 && daysToEnd <= 30),
+      !notStarted &&
+      (status === "vencido" ||
+        (daysToEnd !== null && daysToEnd >= 0 && daysToEnd <= 30)),
+    notStarted,
   };
 }
 

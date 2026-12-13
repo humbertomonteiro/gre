@@ -145,4 +145,20 @@ describe("EnsureMonthlyPaymentRecordsUseCase", () => {
     expect(result.value).toHaveLength(1);
     expect(result.value![0].dueDate).toBe("2027-01-10");
   });
+
+  it("pré-matrícula: nenhum registro antes do mês de início; o primeiro nasce no mês de início", async () => {
+    mockRepo.findByUserAndMonth.mockResolvedValue([]);
+    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo);
+    const aluno2027 = makeStudent("s2027", "2027-01-05", 10);
+
+    const december = await useCase.execute("user-1", [aluno2027], 12, 2026);
+    expect(december.isSuccess).toBe(true);
+    expect(december.value).toEqual([]);
+    expect(mockRepo.save).not.toHaveBeenCalled();
+
+    const january = await useCase.execute("user-1", [aluno2027], 1, 2027);
+    expect(january.value).toHaveLength(1);
+    expect(january.value![0].dueDate).toBe("2027-01-10");
+    expect(january.value![0].status).toBe("pending");
+  });
 });

@@ -69,6 +69,7 @@ import {
   dueDateFor,
   formatCivilDateBR,
   parseCivilDate,
+  startMonthShortLabel,
   todayCivil,
 } from "@/core/application/dates/civilDate";
 import { usePricingSettings } from "../contexts/PricingSettingsContext";
@@ -253,6 +254,7 @@ export default function StudentDetailsCard({
       classId: editedStudent.classId ?? "",
       monthlyPayment: monthlyPaymentText,
       paymentDay: editedStudent.paymentDay,
+      supportStartDate: editedStudent.supportStartDate,
     });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -1228,6 +1230,32 @@ export default function StudentDetailsCard({
                 }
                 disabled={isLoading}
               />
+              <FormField
+                name="supportStartDate"
+                label="Início do Atendimento"
+                required
+                error={fieldErrors.supportStartDate}
+              >
+                <input
+                  type="date"
+                  value={editedStudent.supportStartDate}
+                  onChange={(e) => {
+                    setEditedStudent({
+                      ...editedStudent,
+                      supportStartDate: e.target.value,
+                    });
+                    clearFieldError("supportStartDate");
+                  }}
+                  className={inputClassName(
+                    Boolean(fieldErrors.supportStartDate)
+                  )}
+                  disabled={isLoading}
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  Pode ser uma data futura (pré-matrícula): as cobranças
+                  só começam no mês de início.
+                </p>
+              </FormField>
               <FormField name="contractStartDate" label="Início do Contrato">
                 <input
                   type="date"
@@ -1274,6 +1302,14 @@ export default function StudentDetailsCard({
             className="space-y-3"
           >
             <div className="bg-slate-50 rounded-xl p-4 space-y-3">
+              {student.isPreEnrollment() && (
+                <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900">
+                  Pré-matrícula — inicia em{" "}
+                  {startMonthShortLabel(student.supportStartDate)} (
+                  {formatDate(student.supportStartDate)}). As cobranças
+                  começam no mês de início.
+                </p>
+              )}
               <InfoRow icon={Users} label="Responsável" value={student.guardianName} />
               <InfoRow icon={Phone} label="Telefone" value={student.phone} />
               <InfoRow
@@ -1490,9 +1526,11 @@ export default function StudentDetailsCard({
                           ? `Vencido em ${formatDate(contract.endDate!)} — renove para continuar cobrando`
                           : contract.status === "rescindido"
                             ? `Rescindido em ${formatDate(contract.terminatedAt!)}`
-                            : contract.daysToEnd !== null && contract.daysToEnd <= 30
-                              ? `Vigente — vence em ${contract.daysToEnd} ${contract.daysToEnd === 1 ? "dia" : "dias"}`
-                              : "Vigente"
+                            : contract.notStarted
+                              ? `Pré-matrícula — inicia em ${startMonthShortLabel(contract.startDate)}`
+                              : contract.daysToEnd !== null && contract.daysToEnd <= 30
+                                ? `Vigente — vence em ${contract.daysToEnd} ${contract.daysToEnd === 1 ? "dia" : "dias"}`
+                                : "Vigente"
                       }
                     />
                     <InfoRow

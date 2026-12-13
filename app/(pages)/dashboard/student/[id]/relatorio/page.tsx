@@ -9,7 +9,7 @@ import { ArrowLeft, Printer } from "lucide-react";
 import { ListSkeleton } from "@/app/components/feedback/Skeleton";
 import ErrorState from "@/app/components/feedback/ErrorState";
 import { formatCents } from "@/core/application/money/money";
-import { formatCivilDateBR, parseCivilDate, todayCivil } from "@/core/application/dates/civilDate";
+import { formatCivilDateBR, parseCivilDate, startMonthShortLabel, todayCivil } from "@/core/application/dates/civilDate";
 
 export default function RelatorioPage() {
   const { id } = useParams<{ id: string }>();
@@ -92,7 +92,11 @@ export default function RelatorioPage() {
     const start = parseCivilDate(student.supportStartDate);
     const today = parseCivilDate(todayCivil());
     if (!start || !today) return 0;
-    return (today.year - start.year) * 12 + (today.month - start.month);
+    // Pré-matrícula (início futuro): ainda não há tempo de atendimento.
+    return Math.max(
+      0,
+      (today.year - start.year) * 12 + (today.month - start.month)
+    );
   })();
 
   return (
@@ -157,9 +161,13 @@ export default function RelatorioPage() {
               />
               <DataRow
                 label="Tempo de atendimento"
-                value={`${mesesAtendimento} ${
-                  mesesAtendimento === 1 ? "mês" : "meses"
-                }`}
+                value={
+                  student.isPreEnrollment()
+                    ? `Pré-matrícula — inicia em ${startMonthShortLabel(student.supportStartDate)}`
+                    : `${mesesAtendimento} ${
+                        mesesAtendimento === 1 ? "mês" : "meses"
+                      }`
+                }
               />
               <DataRow
                 label="Mensalidade"

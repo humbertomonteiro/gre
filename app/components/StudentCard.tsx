@@ -13,7 +13,7 @@ import { makeDeleteStudentUseCase } from "@/core/main/factories/student/makeDele
 import { useToast } from "./feedback/Toast";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 import { formatCents } from "@/core/application/money/money";
-import { compareCivilDates, formatCivilDateBR, todayCivil } from "@/core/application/dates/civilDate";
+import { compareCivilDates, formatCivilDateBR, startMonthShortLabel, todayCivil } from "@/core/application/dates/civilDate";
 import WhatsAppButton from "./WhatsAppButton";
 import { guardianGreetingMessage } from "@/core/application/whatsapp/whatsappLink";
 
@@ -214,7 +214,9 @@ export default function StudentCard({ student }: { student: Student }) {
                 isActive ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-800"
               }`}
             >
-              {isActive ? "Ativo" : "Pendente"}
+              {isActive
+                ? "Ativo"
+                : `Pré-matrícula · inicia em ${startMonthShortLabel(student.supportStartDate)}`}
             </span>
             {student.dataConsentStatus() === "revoked" ? (
               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
