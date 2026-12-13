@@ -83,12 +83,102 @@ describe("MonthlyPayment Entity", () => {
 
     it("daysLate/monthsLate/amountDue retornam neutro quando não está atrasado", () => {
       const pending = makePayment({ status: "pending" });
-      expect(pending.daysLate()).toBe(0);
-      expect(pending.monthsLate()).toBe(0);
-      expect(pending.amountDue()).toBe(200);
+      const beforeDue = new Date(Date.UTC(2026, 2, 5, 12)); // 05/03, vence 10/03
+      expect(pending.daysLate(beforeDue)).toBe(0);
+      expect(pending.monthsLate(beforeDue)).toBe(0);
+      expect(pending.amountDue(beforeDue)).toBe(200);
+      expect(pending.isOverdueAt(beforeDue)).toBe(false);
 
       const paid = makePayment({ status: "paid", paidValueCents: 18000 });
       expect(paid.amountDue()).toBe(180);
+    });
+
+    it("pendente vencido conta como atrasado mesmo sem transição de status", () => {
+      const pending = makePayment({ status: "pending", dueDay: 10 });
+      const now = new Date(Date.UTC(2026, 2, 15, 12)); // 15/03, venceu 10/03
+
+      expect(pending.isOverdueAt(now)).toBe(true);
+      expect(pending.effectiveStatus(now)).toBe("overdue");
+      expect(pending.daysLate(now)).toBe(5);
+      expect(pending.monthsLate(now)).toBe(1);
+      expect(pending.amountDueCents(now)).toBe(22000);
+
+      // No dia do vencimento ainda é pendente.
+      const dueDay = new Date(Date.UTC(2026, 2, 10, 12));
+      expect(pending.isOverdueAt(dueDay)).toBe(false);
+      expect(pending.amountDueCents(dueDay)).toBe(20000);
+    });
+
+    it("multa percentual configurada: 2% de R$ 120,00 = R$ 2,40 por mês", () => {
+      const payment = makePayment({
+        status: "overdue",
+        month: 9,
+        dueDate: "2026-09-10",
+        overdueSinceDate: "2026-09-10",
+        expectedValueCents: 12000,
+      });
+      const percent = { mode: "percent" as const, percentBps: 200, fixedCents: 2000 };
+
+      // 1 mês de atraso → R$ 122,40; 3 meses → R$ 127,20.
+      expect(payment.amountDueCents(new Date(Date.UTC(2026, 8, 15, 12)), percent)).toBe(12240);
+      expect(payment.amountDueCents(new Date(Date.UTC(2026, 10, 20, 12)), percent)).toBe(12720);
+      // Sem configuração, vale o padrão histórico de R$ 20/mês.
+      expect(payment.amountDueCents(new Date(Date.UTC(2026, 10, 20, 12)))).toBe(18000);
+    });
+
+    it("multa fixa configurada e percentual zero (sem multa)", () => {
+      const payment = makePayment({
+        status: "overdue",
+        month: 9,
+        dueDate: "2026-09-10",
+        overdueSinceDate: "2026-09-10",
+        expectedValueCents: 12000,
+      });
+      const now = new Date(Date.UTC(2026, 10, 20, 12)); // 3 meses de atraso
+
+      expect(
+        payment.amountDueCents(now, { mode: "fixed", percentBps: 200, fixedCents: 1500 })
+      ).toBe(12000 + 1500 * 3);
+      expect(
+        payment.amountDueCents(now, { mode: "percent", percentBps: 0, fixedCents: 0 })
+      ).toBe(12000);
+    });
+
+    it("trocar a configuração não altera pagamento já registrado", () => {
+      const paid = makePayment({
+        status: "paid",
+        month: 9,
+        dueDate: "2026-09-10",
+        paidAtDate: "2026-10-05",
+        paidValueCents: 14000,
+        expectedValueCents: 12000,
+      });
+      const percent = { mode: "percent" as const, percentBps: 200, fixedCents: 2000 };
+      expect(paid.amountDueCents(new Date(Date.UTC(2026, 11, 1, 12)), percent)).toBe(14000);
+      expect(paid.amountDueCents(new Date(Date.UTC(2026, 11, 1, 12)))).toBe(14000);
+    });
+
+    it("overdue sem overdueSinceDate conta o atraso do vencimento", () => {
+      const overdue = makePayment({ status: "overdue", dueDay: 10 });
+      expect(overdue.overdueSinceDate).toBe("2026-03-10");
+      expect(overdue.daysLate(new Date(Date.UTC(2026, 2, 15, 12)))).toBe(5);
+    });
+
+    it("aceita vencimento posterior ao dia regular dentro da competência (mês de início)", () => {
+      const payment = makePayment({
+        month: 12,
+        year: 2026,
+        dueDay: 10,
+        dueDate: "2026-12-13",
+      });
+      expect(payment.dueDate).toBe("2026-12-13");
+    });
+
+    it("determineReminderType retorna 'overdue' para pendente vencido", () => {
+      const pending = makePayment({ status: "pending", dueDay: 10 });
+      expect(
+        pending.determineReminderType(new Date(Date.UTC(2026, 2, 15, 12)))
+      ).toBe("overdue");
     });
   });
 

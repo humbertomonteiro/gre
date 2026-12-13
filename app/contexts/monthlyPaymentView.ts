@@ -1,0 +1,195 @@
+import { MonthlyPayment, Student } from "@/core/domain/entities";
+import { MonthlyPaymentProps, PaymentStatus } from "@/core/types/entities";
+import {
+  CivilDate,
+  compareCivilDates,
+  diffDaysCivil,
+  monthIndex,
+  parseCivilDate,
+  todayCivil,
+} from "@/core/application/dates/civilDate";
+import {
+  DEFAULT_LATE_FEE_CONFIG,
+  LateFeeConfig,
+} from "@/core/application/finance/financeSettings";
+
+/**
+ * Montagem pura das visões financeiras (mês navegado e
+ * notificações), separada do contexto para ser testável.
+ *
+ * Regras:
+ * - Mensalidade só existe a partir do mês de início do aluno
+ *   (`supportStartDate`). Meses anteriores não geram item, não
+ *   contam nos totais e nunca aparecem como atraso — o aluno vai
+ *   para `notStartedStudents`, para a tela explicar o vazio.
+ * - No mês de início, o vencimento é o dia do aluno ou o dia de
+ *   início (o que for depois): ninguém nasce atrasado.
+ * - Atraso é fato, não só status gravado: pendente com
+ *   vencimento passado conta como atrasado (com multa), mesmo
+ *   sem registro ou antes de o robô diário transicionar o
+ *   status. No dia do vencimento ainda é pendente.
+ */
+
+export interface StudentPaymentView {
+  student: Student;
+  payment: MonthlyPaymentProps | null; // null = sem registro no Firestore
+  /** Status calculado: pago, atrasado (fato), pendente ou previsto. */
+  computedStatus: PaymentStatus | "future";
+  /** Data civil de vencimento ("YYYY-MM-DD") da competência. */
+  dueDate: CivilDate;
+  /** Valor esperado em centavos inteiros (o do registro, se houver). */
+  expectedValueCents: number;
+  /** Dias corridos em atraso (0 se não estiver atrasado) */
+  daysLate: number;
+  /** Meses corridos em atraso, usado no cálculo da multa (0 se não estiver atrasado) */
+  monthsLate: number;
+  /** Valor atualmente devido em centavos (já com a multa por atraso, quando aplicável) */
+  amountDueCents: number;
+}
+
+export interface MonthViewResult {
+  views: StudentPaymentView[];
+  /** Alunos que ainda não haviam começado na competência exibida. */
+  notStartedStudents: Student[];
+}
+
+function buildView(
+  student: Student,
+  record: MonthlyPayment | null,
+  month: number,
+  year: number,
+  now: Date,
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+): StudentPaymentView | null {
+  const dueDate = record?.dueDate ?? student.dueDateInMonth(month, year);
+  if (!dueDate) return null;
+
+  const today = todayCivil(now);
+  const todayParts = parseCivilDate(today)!;
+  const isFutureMonth =
+    monthIndex(year, month) > monthIndex(todayParts.year, todayParts.month);
+
+  let computedStatus: PaymentStatus | "future";
+  if (record?.status === "paid") {
+    computedStatus = "paid";
+  } else if (isFutureMonth) {
+    computedStatus = "future";
+  } else if (compareCivilDates(today, dueDate) > 0) {
+    computedStatus = "overdue";
+  } else {
+    computedStatus = "pending";
+  }
+
+  const expectedValueCents =
+    record?.expectedValueCents ?? student.monthlyPaymentCents;
+
+  let daysLate = 0;
+  let monthsLate = 0;
+  let amountDueCents = expectedValueCents;
+  if (record) {
+    daysLate = record.daysLate(now);
+    monthsLate = record.monthsLate(now);
+    amountDueCents = record.amountDueCents(now, lateFee);
+  } else if (computedStatus === "overdue") {
+    daysLate = Math.max(0, diffDaysCivil(today, dueDate));
+    monthsLate = MonthlyPayment.calculateMonthsLate(dueDate, now);
+    amountDueCents = MonthlyPayment.calculateAmountDueCents(
+      expectedValueCents,
+      monthsLate,
+      lateFee
+    );
+  }
+
+  return {
+    student,
+    payment: record?.toDTO() ?? null,
+    computedStatus,
+    dueDate,
+    expectedValueCents,
+    daysLate,
+    monthsLate,
+    amountDueCents,
+  };
+}
+
+/** Visão de uma competência: um item por aluno que já havia começado. */
+export function buildMonthView(
+  students: Student[],
+  records: MonthlyPayment[],
+  month: number,
+  year: number,
+  now: Date = new Date(),
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+): MonthViewResult {
+  const views: StudentPaymentView[] = [];
+  const notStartedStudents: Student[] = [];
+
+  for (const student of students) {
+    if (!student.hasStartedByMonth(month, year)) {
+      notStartedStudents.push(student);
+      continue;
+    }
+    const record = records.find((r) => r.studentId === student.id) ?? null;
+    const view = buildView(student, record, month, year, now, lateFee);
+    if (view) views.push(view);
+  }
+
+  views.sort((a, b) => a.student.paymentDay - b.student.paymentDay);
+  return { views, notStartedStudents };
+}
+
+export interface NotificationViews {
+  overdueItems: StudentPaymentView[];
+  pendingTodayItems: StudentPaymentView[];
+}
+
+/**
+ * Notificações reais, independentes do mês navegado: atrasos de
+ * qualquer competência a partir do início do aluno (com ou sem
+ * registro no mês corrente) e vencimentos de hoje.
+ */
+export function buildNotificationViews(
+  students: Student[],
+  allRecords: MonthlyPayment[],
+  now: Date = new Date(),
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+): NotificationViews {
+  const today = parseCivilDate(todayCivil(now))!;
+  const overdueItems: StudentPaymentView[] = [];
+  const pendingTodayItems: StudentPaymentView[] = [];
+
+  for (const student of students) {
+    const studentRecords = allRecords.filter(
+      (r) =>
+        r.studentId === student.id &&
+        student.hasStartedByMonth(r.month, r.year)
+    );
+
+    for (const record of studentRecords) {
+      const view = buildView(student, record, record.month, record.year, now, lateFee);
+      if (!view) continue;
+      if (view.computedStatus === "overdue") overdueItems.push(view);
+      if (
+        view.computedStatus === "pending" &&
+        view.dueDate === todayCivil(now)
+      ) {
+        pendingTodayItems.push(view);
+      }
+    }
+
+    // Mês corrente sem registro: o atraso/vencimento de hoje é
+    // derivado da data, mesmo antes de o robô criar o registro.
+    const hasCurrentRecord = studentRecords.some(
+      (r) => r.month === today.month && r.year === today.year
+    );
+    if (!hasCurrentRecord && student.hasStartedByMonth(today.month, today.year)) {
+      const view = buildView(student, null, today.month, today.year, now, lateFee);
+      if (view?.computedStatus === "overdue") overdueItems.push(view);
+      if (view?.computedStatus === "pending" && view.dueDate === todayCivil(now)) {
+        pendingTodayItems.push(view);
+      }
+    }
+  }
+
+  return { overdueItems, pendingTodayItems };
+}

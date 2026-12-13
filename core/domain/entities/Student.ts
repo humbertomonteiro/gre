@@ -17,8 +17,11 @@ import {
   normalizeMoneyToCents,
 } from "../../application/money/money";
 import {
+  CivilDate,
   compareCivilDates,
+  dueDateForStudentMonth,
   isCivilDate,
+  isMonthBeforeStart,
   toCivilDate,
   todayCivil,
 } from "../../application/dates/civilDate";
@@ -639,6 +642,26 @@ export class Student {
   }
   get supportStartDate() {
     return this.props.supportStartDate;
+  }
+
+  /** O aluno já havia começado na competência (mês/ano)? */
+  public hasStartedByMonth(month: number, year: number): boolean {
+    return !isMonthBeforeStart(this.props.supportStartDate, month, year);
+  }
+
+  /**
+   * Vencimento da mensalidade do aluno na competência, ou `null`
+   * se o mês é anterior ao início do aluno (sem mensalidade).
+   * No mês de início, quem começa depois do dia de vencimento
+   * vence no próprio dia de início — nunca nasce atrasado.
+   */
+  public dueDateInMonth(month: number, year: number): CivilDate | null {
+    return dueDateForStudentMonth(
+      this.props.supportStartDate,
+      this.props.paymentDay,
+      month,
+      year
+    );
   }
   get monthlyPaymentCents() {
     return this.props.monthlyPaymentCents;

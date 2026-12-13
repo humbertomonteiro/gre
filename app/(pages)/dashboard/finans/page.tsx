@@ -36,8 +36,16 @@ import {
 import {
   formatCivilDateBR,
   isCivilDate,
+  parseCivilDate,
   todayCivil,
 } from "@/core/application/dates/civilDate";
+import {
+  LateFeeConfig,
+  LateFeeMode,
+  bpsToPercent,
+  lateFeePerMonthCents,
+  percentToBps,
+} from "@/core/application/finance/financeSettings";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -50,6 +58,13 @@ function currency(cents: number) {
   return formatCents(cents);
 }
 
+/** "dezembro de 2026" a partir da data civil de início do aluno. */
+function startMonthLabel(supportStartDate: string) {
+  const parts = parseCivilDate(supportStartDate);
+  if (!parts) return supportStartDate;
+  return `${MONTHS[parts.month - 1].toLowerCase()} de ${parts.year}`;
+}
+
 // ─── modal de pagamento ───────────────────────────────────────────────────────
 
 interface PaymentModalProps {
@@ -60,7 +75,7 @@ interface PaymentModalProps {
 function PaymentModal({ item, onClose }: PaymentModalProps) {
   const toast = useToast();
   const { registerPayment, updatePayment } = useMonthlyPayment();
-  const { student, payment, expectedValueCents, computedStatus, amountDueCents, daysLate } = item;
+  const { student, payment, expectedValueCents, computedStatus, amountDueCents, daysLate, dueDate } = item;
 
   const isEdit = !!payment;
 
@@ -163,7 +178,7 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             <div className="flex-1 bg-slate-50 rounded-xl p-3">
               <p className="text-xs text-slate-500">Vencimento</p>
               <p className="text-sm font-semibold text-slate-800 mt-0.5">
-                Dia {student.paymentDay}
+                {formatCivilDateBR(dueDate)}
               </p>
             </div>
           </div>
@@ -248,6 +263,185 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
           <SubmitButton
             type="submit"
             loading={isLoading}
+            loadingLabel="Salvando…"
+            className="flex-1"
+          >
+            Salvar
+          </SubmitButton>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ─── modal da multa por atraso ───────────────────────────────────────────────
+
+function lateFeeSummary(config: LateFeeConfig): string {
+  if (config.mode === "percent") {
+    const pct = bpsToPercent(config.percentBps);
+    const label = pct.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+    return `${label}% da mensalidade por mês de atraso`;
+  }
+  return `${currency(config.fixedCents)} por mês de atraso`;
+}
+
+function LateFeeModal({ onClose }: { onClose: () => void }) {
+  const toast = useToast();
+  const { lateFeeConfig, updateLateFeeConfig } = useMonthlyPayment();
+  const [mode, setMode] = useState<LateFeeMode>(lateFeeConfig.mode);
+  const [fixedInput, setFixedInput] = useState(
+    formatCentsInput(lateFeeConfig.fixedCents)
+  );
+  const [percentInput, setPercentInput] = useState(
+    bpsToPercent(lateFeeConfig.percentBps).toLocaleString("pt-BR", {
+      maximumFractionDigits: 2,
+    })
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const parsedFixed = parseMoneyInput(fixedInput);
+  const parsedPercent = Number(percentInput.replace(/\./g, "").replace(",", "."));
+  const draft: LateFeeConfig = {
+    mode,
+    fixedCents: parsedFixed ?? lateFeeConfig.fixedCents,
+    percentBps: Number.isFinite(parsedPercent)
+      ? percentToBps(parsedPercent)
+      : lateFeeConfig.percentBps,
+  };
+  const exampleCents = 12000;
+  const exampleDue =
+    exampleCents + lateFeePerMonthCents(exampleCents, draft);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mode === "fixed" && (parsedFixed === null || parsedFixed < 0)) {
+      setError("Informe um valor fixo válido (ex.: 20,00).");
+      return;
+    }
+    if (
+      mode === "percent" &&
+      (!Number.isFinite(parsedPercent) || parsedPercent < 0 || parsedPercent > 100)
+    ) {
+      setError("Informe um percentual entre 0 e 100 (ex.: 2).");
+      return;
+    }
+    setError(null);
+    setIsSaving(true);
+    const result = await updateLateFeeConfig(draft);
+    setIsSaving(false);
+    if (result.error) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success("Multa por atraso atualizada.");
+    onClose();
+  };
+
+  return (
+    <Modal titleId="late-fee-modal-title" onClose={onClose}>
+      {/* Header */}
+      <div className="flex items-center justify-between p-6 border-b border-slate-100">
+        <div>
+          <h2 id="late-fee-modal-title" className="text-base font-bold text-slate-800">
+            Multa por atraso
+          </h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Regra aplicada às mensalidades em aberto
+          </p>
+        </div>
+        <button
+          onClick={onClose}
+          aria-label="Fechar"
+          className="flex items-center justify-center min-w-11 min-h-11 hover:bg-slate-100 rounded-lg transition-colors"
+        >
+          <X className="w-5 h-5 text-slate-500" aria-hidden="true" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="flex flex-col" noValidate>
+        <div className="p-6 space-y-5">
+          <p className="text-sm text-slate-600">
+            A multa é somada à mensalidade por mês corrido em atraso e
+            vale para os valores em aberto. Pagamentos já registrados
+            não mudam.
+          </p>
+
+          <fieldset className="space-y-3">
+            <legend className="text-sm font-semibold text-slate-700">
+              Tipo de multa
+            </legend>
+            <label className="flex items-center gap-3 min-h-11 cursor-pointer">
+              <input
+                type="radio"
+                name="late-fee-mode"
+                checked={mode === "fixed"}
+                onChange={() => setMode("fixed")}
+                className="w-4 h-4 accent-blue-600"
+              />
+              <span className="text-sm text-slate-700">
+                Valor fixo por mês de atraso
+              </span>
+            </label>
+            <label className="flex items-center gap-3 min-h-11 cursor-pointer">
+              <input
+                type="radio"
+                name="late-fee-mode"
+                checked={mode === "percent"}
+                onChange={() => setMode("percent")}
+                className="w-4 h-4 accent-blue-600"
+              />
+              <span className="text-sm text-slate-700">
+                Percentual da mensalidade por mês de atraso
+              </span>
+            </label>
+          </fieldset>
+
+          {mode === "fixed" ? (
+            <FormField name="lateFeeFixed" label="Valor fixo (R$)" error={error ?? undefined}>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={fixedInput}
+                onChange={(e) => { setFixedInput(e.target.value); setError(null); }}
+                className={inputClassName(Boolean(error), "text-slate-800 text-sm")}
+                disabled={isSaving}
+              />
+            </FormField>
+          ) : (
+            <FormField name="lateFeePercent" label="Percentual (%)" error={error ?? undefined}>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={percentInput}
+                onChange={(e) => { setPercentInput(e.target.value); setError(null); }}
+                className={inputClassName(Boolean(error), "text-slate-800 text-sm")}
+                disabled={isSaving}
+              />
+            </FormField>
+          )}
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+            <p className="text-sm text-slate-600">
+              Exemplo: mensalidade de {currency(exampleCents)} com 1 mês
+              de atraso fica em{" "}
+              <strong className="text-slate-800">{currency(exampleDue)}</strong>.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex gap-3 p-6 pt-0">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSaving}
+            className="flex-1 min-h-11 py-2.5 border border-slate-500 rounded-xl text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
+          >
+            Cancelar
+          </button>
+          <SubmitButton
+            type="submit"
+            loading={isSaving}
             loadingLabel="Salvando…"
             className="flex-1"
           >
@@ -356,10 +550,12 @@ export default function FinancePage() {
     goToPrevMonth,
     goToNextMonth,
     monthView,
+    notStartedStudents,
     isLoading: paymentsLoading,
     loadError: paymentsError,
     reload: reloadPayments,
     overdueCount,
+    lateFeeConfig,
   } = useMonthlyPayment();
   const {
     students,
@@ -370,6 +566,7 @@ export default function FinancePage() {
 
   const [filter, setFilter] = useState<FilterStatus>("all");
   const [modalItem, setModalItem] = useState<StudentPaymentView | null>(null);
+  const [isLateFeeOpen, setIsLateFeeOpen] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
 
   const isLoading = paymentsLoading || studentsLoading;
@@ -399,7 +596,7 @@ export default function FinancePage() {
     .reduce((s, v) => s + v.expectedValueCents, 0);
   const totalAtrasado = monthView
     .filter((v) => v.computedStatus === "overdue")
-    .reduce((s, v) => s + v.expectedValueCents, 0);
+    .reduce((s, v) => s + v.amountDueCents, 0);
 
   const pctRecebido =
     totalEsperado > 0
@@ -423,6 +620,9 @@ export default function FinancePage() {
       {modalItem && (
         <PaymentModal item={modalItem} onClose={() => setModalItem(null)} />
       )}
+      {isLateFeeOpen && (
+        <LateFeeModal onClose={() => setIsLateFeeOpen(false)} />
+      )}
 
       <div className="p-6 max-w-5xl mx-auto space-y-6">
         {/* ── Header + navegação de mês ── */}
@@ -431,6 +631,17 @@ export default function FinancePage() {
             <h2 className="text-xl font-bold text-slate-800">Financeiro</h2>
             <p className="text-sm text-slate-500">
               Controle de mensalidades por aluno
+            </p>
+            <p className="text-sm text-slate-500 mt-1">
+              Multa por atraso: {lateFeeSummary(lateFeeConfig)}{" "}
+              <button
+                type="button"
+                onClick={() => setIsLateFeeOpen(true)}
+                className="inline-flex items-center gap-1 min-h-11 px-2 -my-2 text-blue-700 font-medium hover:underline"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                Alterar
+              </button>
             </p>
           </div>
 
@@ -472,7 +683,7 @@ export default function FinancePage() {
               <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
                 <AlertCircle className="w-5 h-5 text-red-500 shrink-0" aria-hidden="true" />
                 <p className="text-sm text-red-700 font-medium">
-                  {overdueCount} {overdueCount === 1 ? "aluno está" : "alunos estão"} com pagamento em atraso este mês.
+                  {overdueCount} {overdueCount === 1 ? "aluno está" : "alunos estão"} com pagamento em atraso.
                 </p>
               </div>
             )}
@@ -531,6 +742,22 @@ export default function FinancePage() {
               </div>
             )}
 
+            {/* ── Alunos que ainda não haviam começado ── */}
+            {notStartedStudents.length > 0 && monthView.length > 0 && (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+                <p className="text-sm text-slate-600">
+                  Não aparecem neste mês:{" "}
+                  {notStartedStudents
+                    .map(
+                      (s) =>
+                        `${s.name} (começou em ${startMonthLabel(s.supportStartDate)})`
+                    )
+                    .join(", ")}
+                  .
+                </p>
+              </div>
+            )}
+
             {/* ── Lista de alunos ── */}
             <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
               {/* Filtros */}
@@ -577,6 +804,22 @@ export default function FinancePage() {
                       label: "Cadastrar aluno",
                       href: "/dashboard/student/new-student",
                     }}
+                  />
+                </div>
+              ) : monthView.length === 0 && notStartedStudents.length > 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={Users}
+                    title="Nenhuma mensalidade neste mês"
+                    description={
+                      notStartedStudents.length === 1
+                        ? `${notStartedStudents[0].name} começou em ${startMonthLabel(notStartedStudents[0].supportStartDate)} — não há mensalidades antes disso.`
+                        : `Os alunos cadastrados começaram a partir de ${startMonthLabel(
+                            notStartedStudents
+                              .map((s) => s.supportStartDate)
+                              .sort()[0]
+                          )} — não há mensalidades antes disso.`
+                    }
                   />
                 </div>
               ) : filtered.length === 0 ? (

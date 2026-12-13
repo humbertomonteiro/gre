@@ -17,6 +17,11 @@ import {
   buildUpcomingReminderEmail,
 } from "../../../application/email/paymentReminderEmailTemplates";
 import { todayCivil } from "../../../application/dates/civilDate";
+import {
+  DEFAULT_LATE_FEE_CONFIG,
+  LateFeeConfig,
+  LateFeeConfigReader,
+} from "../../../application/finance/financeSettings";
 
 /**
  * Lembrete não enviado, com o motivo (nunca marcado como enviado).
@@ -60,8 +65,23 @@ export class SendPaymentRemindersUseCase {
   constructor(
     private readonly repo: MonthlyPaymentRepository,
     private readonly channelResolver: WhatsAppChannelResolver,
-    private readonly emailProvider?: EmailProvider
+    private readonly emailProvider?: EmailProvider,
+    private readonly lateFeeReader?: LateFeeConfigReader
   ) {}
+
+  /** Configuração de multa do dono (padrão histórico sem leitor). */
+  private async lateFeeFor(
+    userId: string,
+    cache: Map<string, LateFeeConfig>
+  ): Promise<LateFeeConfig> {
+    const cached = cache.get(userId);
+    if (cached) return cached;
+    const config = this.lateFeeReader
+      ? await this.lateFeeReader.findLateFeeConfig(userId)
+      : DEFAULT_LATE_FEE_CONFIG;
+    cache.set(userId, config);
+    return config;
+  }
 
   async execute(
     payments: MonthlyPayment[],
@@ -74,6 +94,8 @@ export class SendPaymentRemindersUseCase {
         emailSent: 0,
         skipped: [],
       };
+
+      const lateFeeCache = new Map<string, LateFeeConfig>();
 
       for (const payment of payments) {
         const whatsappType = payment.determineReminderType(now, "whatsapp");
@@ -97,8 +119,17 @@ export class SendPaymentRemindersUseCase {
           continue;
         }
 
+        // Mensalidade não existe antes de o aluno começar: um
+        // registro retroativo indevido nunca gera lembrete.
+        if (!student.hasStartedByMonth(payment.month, payment.year)) {
+          if (whatsappType) skip("whatsapp", "antes-do-inicio");
+          if (emailType) skip("email", "antes-do-inicio");
+          continue;
+        }
+
         const reminders: PaymentReminderLog = { ...payment.reminders };
         let changed = false;
+        const lateFee = await this.lateFeeFor(payment.userId, lateFeeCache);
 
         // Canal WhatsApp (independente do e-mail).
         if (whatsappType) {
@@ -107,7 +138,8 @@ export class SendPaymentRemindersUseCase {
             student,
             whatsappType,
             now,
-            skip
+            skip,
+            lateFee
           );
           if (sent) {
             Object.assign(
@@ -126,7 +158,8 @@ export class SendPaymentRemindersUseCase {
             student,
             emailType,
             now,
-            skip
+            skip,
+            lateFee
           );
           if (sent) {
             reminders.email = markChannelSent(
@@ -157,7 +190,8 @@ export class SendPaymentRemindersUseCase {
     student: Student,
     reminderType: ReminderType,
     now: Date,
-    skip: (channel: ReminderChannel, reason: string) => void
+    skip: (channel: ReminderChannel, reason: string) => void,
+    lateFee: LateFeeConfig
   ): Promise<boolean> {
     // LGPD: sem consentimento registrado do responsável, não envia
     // (e não marca como enviado — quando autorizar, o próximo
@@ -186,7 +220,8 @@ export class SendPaymentRemindersUseCase {
       student,
       payment,
       resolution.channel.templateNames,
-      now
+      now,
+      lateFee
     );
 
     try {
@@ -218,7 +253,8 @@ export class SendPaymentRemindersUseCase {
     student: Student,
     reminderType: ReminderType,
     now: Date,
-    skip: (channel: ReminderChannel, reason: string) => void
+    skip: (channel: ReminderChannel, reason: string) => void,
+    lateFee: LateFeeConfig
   ): Promise<boolean> {
     if (!student.guardianEmail) {
       skip("email", "sem-email-responsavel");
@@ -239,7 +275,7 @@ export class SendPaymentRemindersUseCase {
         ? buildUpcomingReminderEmail(student, payment)
         : reminderType === "dueToday"
         ? buildDueTodayReminderEmail(student, payment)
-        : buildOverdueReminderEmail(student, payment, now);
+        : buildOverdueReminderEmail(student, payment, now, lateFee);
 
     try {
       const sendResult = await this.emailProvider!.sendEmail({

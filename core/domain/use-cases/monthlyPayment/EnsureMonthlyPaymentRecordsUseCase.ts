@@ -1,12 +1,17 @@
 import { MonthlyPayment, Student } from "../../entities";
-import { dueDateFor } from "../../../application/dates/civilDate";
 import { Result, AppError } from "../../../errors";
 import { MonthlyPaymentRepository } from "../../../types/entities";
 
 /**
- * Garante que exista um registro (ao menos "pending") para cada aluno no
- * mês/ano informados. Idempotente: alunos que já têm registro (qualquer
- * status) para o período são ignorados.
+ * Garante que exista um registro (ao menos "pending") para cada aluno
+ * que já havia começado no mês/ano informados. Idempotente: alunos
+ * que já têm registro (qualquer status) para o período são ignorados.
+ *
+ * Alunos cujo mês de início (`supportStartDate`) é posterior à
+ * competência nunca ganham registro — mensalidade não existe antes
+ * de o aluno começar. Registros retroativos eventualmente já
+ * gravados para esses meses são ignorados no retorno (a limpeza dos
+ * dados é feita por `scripts/cleanup-retroactive-payments.mjs`).
  */
 export class EnsureMonthlyPaymentRecordsUseCase {
   constructor(private readonly repo: MonthlyPaymentRepository) {}
@@ -18,12 +23,19 @@ export class EnsureMonthlyPaymentRecordsUseCase {
     year: number
   ): Promise<Result<MonthlyPayment[]>> {
     try {
+      const eligible = students.filter((s) => s.hasStartedByMonth(month, year));
+      const eligibleIds = new Set(eligible.map((s) => s.id));
+
       const existing = await this.repo.findByUserAndMonth(userId, month, year);
-      const existingStudentIds = new Set(existing.map((p) => p.studentId));
+      const validExisting = existing.filter((p) => eligibleIds.has(p.studentId));
+      const existingStudentIds = new Set(validExisting.map((p) => p.studentId));
 
       const created: MonthlyPayment[] = [];
-      for (const student of students) {
+      for (const student of eligible) {
         if (existingStudentIds.has(student.id)) continue;
+
+        const dueDate = student.dueDateInMonth(month, year);
+        if (!dueDate) continue;
 
         const result = MonthlyPayment.create({
           id: crypto.randomUUID(),
@@ -32,7 +44,7 @@ export class EnsureMonthlyPaymentRecordsUseCase {
           month,
           year,
           dueDay: student.paymentDay,
-          dueDate: dueDateFor(year, month, student.paymentDay),
+          dueDate,
           expectedValueCents: student.monthlyPaymentCents,
           status: "pending",
           createdAt: new Date(),
@@ -43,7 +55,7 @@ export class EnsureMonthlyPaymentRecordsUseCase {
         created.push(result.value);
       }
 
-      return Result.success([...existing, ...created]);
+      return Result.success([...validExisting, ...created]);
     } catch (e: unknown) {
       const msg =
         e instanceof Error ? e.message : "Erro ao garantir registros de pagamento";

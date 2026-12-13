@@ -17,16 +17,24 @@ import {
   CivilDate,
   addDaysCivil,
   civilDateToLegacyInstant,
+  compareCivilDates,
   diffCalendarMonthsCivil,
   diffDaysCivil,
   dueDateFor,
   isCivilDate,
+  parseCivilDate,
   toCivilDate,
   todayCivil,
 } from "../../application/dates/civilDate";
 
-/** Multa fixa (centavos) somada para cada mês corrido que o pagamento permanece em aberto: R$ 20,00 */
-export const LATE_FEE_PER_MONTH_CENTS = 2000;
+import {
+  DEFAULT_LATE_FEE_CONFIG,
+  LateFeeConfig,
+  lateFeePerMonthCents,
+} from "../../application/finance/financeSettings";
+
+/** Multa padrão por mês de atraso (centavos): R$ 20,00 — vale quando o dono não configurou outra regra. */
+export const LATE_FEE_PER_MONTH_CENTS = DEFAULT_LATE_FEE_CONFIG.fixedCents;
 
 /** Multa fixa legada em reais (transição). */
 const LATE_FEE_PER_MONTH = 20;
@@ -77,18 +85,29 @@ export class MonthlyPayment {
         : (normalizeMoneyToCents(props.paidValueCents, props.paidValue) ??
           Number.NaN);
 
+    // O vencimento regular é dueDateFor(ano, mês, dueDay); no mês
+    // de início do aluno ele pode ser posterior (o próprio dia de
+    // início, quando o aluno começa depois do dia de vencimento).
+    // Aceita qualquer data civil da competência que não seja
+    // anterior ao vencimento regular.
+    const regularDueDate = dueDateFor(props.year, props.month, props.dueDay);
+    const dueParts = parseCivilDate(props.dueDate);
     const dueDate =
-      isCivilDate(props.dueDate) &&
-      props.dueDate === dueDateFor(props.year, props.month, props.dueDay)
+      dueParts &&
+      dueParts.year === props.year &&
+      dueParts.month === props.month &&
+      compareCivilDates(props.dueDate, regularDueDate) >= 0
         ? props.dueDate
-        : dueDateFor(props.year, props.month, props.dueDay);
+        : regularDueDate;
 
     const paidAtDate =
       toCivilDate(props.paidAtDate) ?? toCivilDate(props.paidAt) ?? undefined;
+    // Registro "overdue" sem início de atraso (ex.: marcado
+    // manualmente) tem o atraso contado do vencimento.
     const overdueSinceDate =
       toCivilDate(props.overdueSinceDate) ??
       toCivilDate(props.overdueSince) ??
-      undefined;
+      (props.status === "overdue" ? dueDate : undefined);
 
     const normalized: MonthlyPaymentProps = {
       ...props,
@@ -199,6 +218,17 @@ export class MonthlyPayment {
         "Data de vencimento inválida."
       );
 
+    const dueParts = parseCivilDate(props.dueDate);
+    if (
+      !dueParts ||
+      dueParts.year !== props.year ||
+      dueParts.month !== props.month
+    )
+      return new MonthlyPaymentError(
+        "dueDate",
+        "Data de vencimento fora da competência (mês/ano)."
+      );
+
     if (!isValidCents(props.expectedValueCents) || props.expectedValueCents <= 0)
       return new MonthlyPaymentError(
         "expectedValue",
@@ -280,12 +310,20 @@ export class MonthlyPayment {
     return Math.max(1, diffCalendarMonthsCivil(todayCivil(now), since) + 1);
   }
 
-  /** Valor devido em centavos = valor esperado + R$ 20,00 por mês corrido em atraso. */
+  /**
+   * Valor devido em centavos = valor esperado + multa por mês
+   * corrido em atraso, conforme a configuração do dono
+   * (percentual da mensalidade ou valor fixo; padrão R$ 20/mês).
+   */
   public static calculateAmountDueCents(
     expectedValueCents: number,
-    monthsLate: number
+    monthsLate: number,
+    lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
   ): number {
-    return expectedValueCents + LATE_FEE_PER_MONTH_CENTS * monthsLate;
+    return (
+      expectedValueCents +
+      lateFeePerMonthCents(expectedValueCents, lateFee) * monthsLate
+    );
   }
 
   /** @deprecated Versão legada em reais decimais (transição). */
@@ -296,38 +334,67 @@ export class MonthlyPayment {
     return expectedValue + LATE_FEE_PER_MONTH * monthsLate;
   }
 
+  /**
+   * O pagamento está atrasado neste instante? Vale o fato, não só
+   * o status gravado: um "pending" cujo vencimento já passou está
+   * atrasado mesmo que o robô diário ainda não tenha transicionado
+   * o status. No dia do vencimento ainda não está atrasado.
+   */
+  public isOverdueAt(now: Date = new Date()): boolean {
+    if (this.props.status === "paid") return false;
+    if (this.props.status === "overdue") return true;
+    return compareCivilDates(todayCivil(now), this.props.dueDate) > 0;
+  }
+
+  /** Status efetivo: "overdue" para pendente vencido, senão o gravado. */
+  public effectiveStatus(now: Date = new Date()): PaymentStatus {
+    return this.isOverdueAt(now) ? "overdue" : this.props.status;
+  }
+
+  /** Início do atraso para cálculo: o fixado, ou o vencimento. */
+  private effectiveOverdueSince(): CivilDate {
+    return this.props.overdueSinceDate ?? this.props.dueDate;
+  }
+
   /** Dias corridos desde o vencimento. 0 se não estiver atrasado. */
   public daysLate(now: Date = new Date()): number {
-    if (this.props.status !== "overdue" || !this.props.overdueSinceDate) return 0;
+    if (!this.isOverdueAt(now)) return 0;
     return Math.max(
       0,
-      diffDaysCivil(todayCivil(now), this.props.overdueSinceDate)
+      diffDaysCivil(todayCivil(now), this.effectiveOverdueSince())
     );
   }
 
   /** Meses corridos em atraso (usado no cálculo da multa). 0 se não estiver atrasado. */
   public monthsLate(now: Date = new Date()): number {
-    if (this.props.status !== "overdue" || !this.props.overdueSinceDate) return 0;
-    return MonthlyPayment.calculateMonthsLate(this.props.overdueSinceDate, now);
+    if (!this.isOverdueAt(now)) return 0;
+    return MonthlyPayment.calculateMonthsLate(this.effectiveOverdueSince(), now);
   }
 
-  /** Valor atualmente devido em centavos, já considerando a multa por atraso. */
-  public amountDueCents(now: Date = new Date()): number {
+  /** Valor atualmente devido em centavos, já considerando a multa por atraso configurada. */
+  public amountDueCents(
+    now: Date = new Date(),
+    lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+  ): number {
     if (this.props.status === "paid") {
       return this.props.paidValueCents ?? this.props.expectedValueCents;
     }
-    if (this.props.status === "overdue") {
+    if (this.isOverdueAt(now)) {
       return MonthlyPayment.calculateAmountDueCents(
         this.props.expectedValueCents,
-        this.monthsLate(now)
+        this.monthsLate(now),
+        lateFee
       );
     }
     return this.props.expectedValueCents;
   }
 
   /** @deprecated Valor devido em reais decimais derivado dos centavos (transição). */
-  public amountDue(now: Date = new Date()): number {
-    return centsToReais(this.amountDueCents(now));
+  public amountDue(
+    now: Date = new Date(),
+    lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+  ): number {
+    return centsToReais(this.amountDueCents(now, lateFee));
   }
 
   /** Registro de envios de um canal (WhatsApp = campos na raiz; e-mail = `reminders.email`). */
@@ -359,7 +426,7 @@ export class MonthlyPayment {
       return "dueToday";
     }
 
-    if (this.props.status === "overdue") {
+    if (this.isOverdueAt(now)) {
       if (reminders?.lastOverdueReminderDate !== today) {
         return "overdue";
       }

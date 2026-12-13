@@ -26,6 +26,8 @@ import { useClasse } from "@/app/contexts/ClassesContext";
 import { useStudent } from "../contexts/StudentsContext";
 import { useNotes } from "../contexts/NotesContext";
 import { usePaymentHistory } from "../contexts/usePaymentHistory";
+import { useMonthlyPayment } from "../contexts/MonthlyPaymentContext";
+import { MonthlyPayment } from "@/core/domain/entities";
 import { STATUS_CONFIG } from "./paymentStatusConfig";
 import { makeUpdateStudentUseCase } from "@/core/main/factories/student/makeUpdateStudentUseCase";
 import { makeAuthProvider } from "@/core/main/factories/auth/makeAuthProvider";
@@ -60,7 +62,11 @@ import {
   formatCentsInput,
   parseMoneyInput,
 } from "@/core/application/money/money";
-import { formatCivilDateBR } from "@/core/application/dates/civilDate";
+import {
+  compareCivilDates,
+  formatCivilDateBR,
+  todayCivil,
+} from "@/core/application/dates/civilDate";
 
 type Tab = "dados" | "anotacoes" | "pagamentos";
 
@@ -106,6 +112,7 @@ export default function StudentDetailsCard({
     loadError: historyError,
     loadHistory,
   } = usePaymentHistory();
+  const { lateFeeConfig } = useMonthlyPayment();
 
   const [activeTab, setActiveTab] = useState<Tab>("dados");
   const [isEditing, setIsEditing] = useState(mode === "edit");
@@ -158,9 +165,9 @@ export default function StudentDetailsCard({
       loadNotes(student.id);
     }
     if (isOpen && activeTab === "pagamentos") {
-      loadHistory(student.id);
+      loadHistory(student.id, student.supportStartDate);
     }
-  }, [isOpen, activeTab, student.id, loadNotes, loadHistory]);
+  }, [isOpen, activeTab, student.id, student.supportStartDate, loadNotes, loadHistory]);
 
   // Mantém a aba ativa visível na faixa rolável (mobile): sem isto,
   // "Pagamentos" pode ficar fora da área visível da barra.
@@ -1132,7 +1139,7 @@ export default function StudentDetailsCard({
             ) : historyError ? (
               <ErrorState
                 message={historyError}
-                onRetry={() => loadHistory(student.id)}
+                onRetry={() => loadHistory(student.id, student.supportStartDate)}
               />
             ) : history.length === 0 ? (
               <div className="text-center py-8">
@@ -1146,7 +1153,14 @@ export default function StudentDetailsCard({
               </div>
             ) : (
               history.map((payment) => {
-                const cfg = STATUS_CONFIG[payment.status];
+                // Status efetivo: pendente vencido conta como atrasado,
+                // mesmo antes de o robô diário transicionar o status.
+                const effectiveStatus =
+                  payment.status !== "paid" &&
+                  compareCivilDates(todayCivil(), payment.dueDate) > 0
+                    ? "overdue"
+                    : payment.status;
+                const cfg = STATUS_CONFIG[effectiveStatus];
                 return (
                   <div
                     key={payment.id}
@@ -1161,6 +1175,20 @@ export default function StudentDetailsCard({
                         {payment.paidValueCents !== undefined &&
                           ` · Pago: ${formatCurrency(payment.paidValueCents)}`}
                       </p>
+                      {effectiveStatus === "overdue" && (
+                        <p className="text-xs text-red-600 font-medium mt-0.5">
+                          Valor atualizado com multa:{" "}
+                          {formatCurrency(
+                            MonthlyPayment.calculateAmountDueCents(
+                              payment.expectedValueCents,
+                              MonthlyPayment.calculateMonthsLate(
+                                payment.dueDate
+                              ),
+                              lateFeeConfig
+                            )
+                          )}
+                        </p>
+                      )}
                       {payment.paidAtDate && (
                         <p className="text-xs text-slate-500 mt-0.5">
                           Pago em {formatDate(payment.paidAtDate)}

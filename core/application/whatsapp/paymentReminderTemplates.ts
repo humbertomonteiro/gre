@@ -3,6 +3,10 @@ import { ReminderType } from "../../types/entities";
 import { WhatsAppMessage } from "../providers/WhatsAppProvider";
 import { formatCents } from "../money/money";
 import { formatCivilDateBR } from "../dates/civilDate";
+import {
+  DEFAULT_LATE_FEE_CONFIG,
+  LateFeeConfig,
+} from "../finance/financeSettings";
 
 /**
  * Templates de utilidade dos lembretes de mensalidade (Meta WhatsApp
@@ -50,7 +54,8 @@ function reminderParameters(
   type: ReminderType,
   student: Student,
   payment: MonthlyPayment,
-  now: Date
+  now: Date,
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
 ): string[] {
   switch (type) {
     case "upcoming":
@@ -71,7 +76,7 @@ function reminderParameters(
         student.guardianName,
         student.name,
         String(payment.daysLate(now)),
-        formatCents(payment.amountDueCents(now)),
+        formatCents(payment.amountDueCents(now, lateFee)),
       ];
   }
 }
@@ -92,9 +97,10 @@ export function buildReminderMessage(
   student: Student,
   payment: MonthlyPayment,
   templateNames: ReminderTemplateNames = DEFAULT_REMINDER_TEMPLATE_NAMES,
-  now: Date = new Date()
+  now: Date = new Date(),
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
 ): Omit<WhatsAppMessage, "to"> {
-  const parameters = reminderParameters(type, student, payment, now);
+  const parameters = reminderParameters(type, student, payment, now, lateFee);
   return {
     body: renderTemplate(REMINDER_TEMPLATE_TEXTS[type], parameters),
     template: {
@@ -122,7 +128,8 @@ export function buildDueTodayReminderMessage(
 export function buildOverdueReminderMessage(
   student: Student,
   payment: MonthlyPayment,
-  now: Date = new Date()
+  now: Date = new Date(),
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
 ): string {
-  return buildReminderMessage("overdue", student, payment, undefined, now).body;
+  return buildReminderMessage("overdue", student, payment, undefined, now, lateFee).body;
 }

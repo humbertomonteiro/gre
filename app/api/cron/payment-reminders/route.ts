@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { MonthlyPayment, Student } from "@/core/domain/entities";
+import { Student } from "@/core/domain/entities";
 import { AdminMonthlyPaymentRepository } from "@/core/infra/firebase-admin/repositories/AdminMonthlyPaymentRepository";
 import { makeAdminStudentRepository } from "@/core/main/factories/student/admin/makeAdminStudentRepository";
 import { makeAdminEnsureMonthlyPaymentRecordsUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminEnsureMonthlyPaymentRecordsUseCase";
 import { makeAdminRecalculateOverdueStatusUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminRecalculateOverdueStatusUseCase";
 import { makeAdminSendPaymentRemindersUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminSendPaymentRemindersUseCase";
-import { parseCivilDate, todayCivil } from "@/core/application/dates/civilDate";
+import { parseCivilDate, previousMonth, todayCivil } from "@/core/application/dates/civilDate";
 
 // Requer Node.js (Firebase Admin SDK não roda em Edge runtime).
 export const runtime = "nodejs";
@@ -64,28 +64,31 @@ export async function GET(request: Request) {
 
   for (const [userId, students] of studentsByUser) {
     try {
+      const studentsById = new Map(students.map((s) => [s.id, s]));
+
+      // Garante os registros do mês corrente e do anterior (se o
+      // robô ficar um mês fora do ar, o mês perdido não fica sem
+      // registros). Alunos só ganham registro a partir do mês de
+      // início — nunca retroativo.
+      const prev = previousMonth(year, month);
+      await ensureUseCase.execute(userId, students, prev.month, prev.year);
       await ensureUseCase.execute(userId, students, month, year);
 
-      const currentMonthPayments = await paymentRepo.findByUserAndMonth(
-        userId,
-        month,
-        year
+      // Recalcula o atraso sobre TODOS os registros do dono (não
+      // só os do mês corrente): pendentes vencidos de meses
+      // anteriores também transicionam, sempre respeitando o
+      // mês de início de cada aluno.
+      const allPayments = await paymentRepo.findAllByUser(userId);
+      await recalculateUseCase.execute(allPayments, now, studentsById);
+
+      const refreshed = await paymentRepo.findAllByUser(userId);
+      const paymentsForReminders = refreshed.filter(
+        (p) =>
+          (p.month === month && p.year === year) || p.isOverdueAt(now)
       );
-      await recalculateUseCase.execute(currentMonthPayments, now);
 
-      const [refreshedCurrentMonth, overduePayments] = await Promise.all([
-        paymentRepo.findByUserAndMonth(userId, month, year),
-        paymentRepo.findOverdueByUser(userId),
-      ]);
-
-      const paymentsById = new Map<string, MonthlyPayment>();
-      for (const payment of [...refreshedCurrentMonth, ...overduePayments]) {
-        paymentsById.set(payment.id, payment);
-      }
-
-      const studentsById = new Map(students.map((s) => [s.id, s]));
       const sendResult = await sendRemindersUseCase.execute(
-        [...paymentsById.values()],
+        paymentsForReminders,
         studentsById,
         now
       );

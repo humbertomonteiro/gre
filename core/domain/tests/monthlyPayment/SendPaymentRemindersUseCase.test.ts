@@ -98,6 +98,63 @@ describe("SendPaymentRemindersUseCase", () => {
     );
   });
 
+  it("não envia lembrete de mensalidade anterior ao início do aluno", async () => {
+    const now = new Date(Date.UTC(2026, 11, 20, 12));
+    const retroativo = makeOverduePayment({
+      month: 11,
+      year: 2026,
+      dueDate: "2026-11-10",
+      overdueSinceDate: "2026-11-10",
+    });
+    const student = makeStudent("s1", { supportStartDate: "2026-12-13" });
+
+    const useCase = new SendPaymentRemindersUseCase(mockRepo, okResolver);
+    const result = await useCase.execute(
+      [retroativo],
+      new Map([["s1", student]]),
+      now
+    );
+
+    expect(result.isSuccess).toBe(true);
+    expect(result.value?.sent).toBe(0);
+    expect(result.value?.skipped).toEqual([
+      expect.objectContaining({ channel: "whatsapp", reason: "antes-do-inicio" }),
+    ]);
+    expect(mockWhatsApp.sendMessage).not.toHaveBeenCalled();
+    expect(mockRepo.update).not.toHaveBeenCalled();
+  });
+
+  it("lembrete de atraso usa a multa configurada pelo dono (percentual)", async () => {
+    const now = new Date(Date.UTC(2026, 2, 15, 12)); // 5 dias de atraso, 1 mês
+    const payment = makeOverduePayment({ expectedValueCents: 12000 });
+    const student = makeStudent("s1", { monthlyPaymentCents: 12000 });
+    mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
+
+    const percentReader = {
+      findLateFeeConfig: jest.fn(async () => ({
+        mode: "percent" as const,
+        percentBps: 200,
+        fixedCents: 2000,
+      })),
+    };
+    const useCase = new SendPaymentRemindersUseCase(
+      mockRepo,
+      okResolver,
+      undefined,
+      percentReader
+    );
+    const result = await useCase.execute([payment], new Map([["s1", student]]), now);
+
+    expect(result.isSuccess).toBe(true);
+    expect(result.value?.sent).toBe(1);
+    expect(percentReader.findLateFeeConfig).toHaveBeenCalledWith("user-1");
+    const message = mockWhatsApp.sendMessage.mock.calls[0][0];
+    // 2% de R$ 120,00 = R$ 2,40 → valor atual R$ 122,40
+    // (o formatador usa espaço não-quebrável após "R$").
+    expect(message.template?.parameters.join(" ")).toContain("122,40");
+    expect(message.body).toContain("122,40");
+  });
+
   it("envia o lembrete de atraso e registra o envio", async () => {
     const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();

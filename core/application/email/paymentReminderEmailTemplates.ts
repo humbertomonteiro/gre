@@ -1,6 +1,10 @@
 import { MonthlyPayment, Student } from "../../domain/entities";
 import { formatCents } from "../money/money";
 import { formatCivilDateBR } from "../dates/civilDate";
+import {
+  DEFAULT_LATE_FEE_CONFIG,
+  LateFeeConfig,
+} from "../finance/financeSettings";
 
 export interface RenderedEmail {
   subject: string;
@@ -122,11 +126,12 @@ export function buildDueTodayReminderEmail(
 export function buildOverdueReminderEmail(
   student: Student,
   payment: MonthlyPayment,
-  now: Date = new Date()
+  now: Date = new Date(),
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
 ): RenderedEmail {
   const subject = `Mensalidade de ${student.name} em atraso`;
   const daysLate = payment.daysLate(now);
-  const amountDue = formatCents(payment.amountDueCents(now));
+  const amountDue = formatCents(payment.amountDueCents(now, lateFee));
   const expected = formatCents(payment.expectedValueCents);
   const dueDate = formatDueDate(payment);
   const paragraphs = [

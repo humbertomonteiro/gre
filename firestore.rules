@@ -159,6 +159,25 @@ service cloud.firestore {
       allow list: if false;
     }
 
+    // Configuração financeira do professor (multa por atraso): o id
+    // do documento é o UID. A multa é percentual (pontos-base
+    // inteiros, 0–10000) ou valor fixo em centavos — nunca outro
+    // formato.
+    match /financeSettings/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow create, update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && request.resource.data.lateFeeMode in ['percent', 'fixed']
+        && request.resource.data.lateFeePercentBps is int
+        && request.resource.data.lateFeePercentBps >= 0
+        && request.resource.data.lateFeePercentBps <= 10000
+        && validCents(request.resource.data, 'lateFeeFixedCents', 0);
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+      // Sem listagem: o app/cron busca a configuração pelo UID.
+      allow list: if false;
+    }
+
     // Qualquer outra coleção: negado por padrão.
     match /{document=**} {
       allow read, write: if false;

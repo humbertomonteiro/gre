@@ -5,6 +5,7 @@ import { MonthlyPaymentProps } from "@/core/types/entities";
 import { makeGetPaymentHistoryByStudentUseCase } from "@/core/main/factories/monthlyPayment/makeGetPaymentHistoryByStudentUseCase";
 import { useUser } from "./UserContext";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
+import { CivilDate } from "@/core/application/dates/civilDate";
 
 export function usePaymentHistory() {
   const { user } = useUser();
@@ -14,13 +15,13 @@ export function usePaymentHistory() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadHistory = useCallback(
-    async (studentId: string) => {
+    async (studentId: string, supportStartDate?: CivilDate) => {
       if (!userId) return;
       setIsLoading(true);
       setLoadError(null);
       try {
         const uc = makeGetPaymentHistoryByStudentUseCase();
-        const result = await uc.execute(studentId, userId);
+        const result = await uc.execute(studentId, userId, supportStartDate);
         if (result.isSuccess && result.value) {
           setHistory(result.value.map((p) => p.toDTO()));
         } else if (result.error?.statusCode === 404) {

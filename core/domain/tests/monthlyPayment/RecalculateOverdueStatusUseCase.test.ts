@@ -1,6 +1,6 @@
 import { RecalculateOverdueStatusUseCase } from "../../use-cases/monthlyPayment/RecalculateOverdueStatusUseCase";
-import { MonthlyPayment } from "../../entities";
-import { MonthlyPaymentProps, MonthlyPaymentRepository } from "../../../types/entities";
+import { MonthlyPayment, Student } from "../../entities";
+import { GRADES, MonthlyPaymentProps, MonthlyPaymentRepository } from "../../../types/entities";
 
 function makePayment(overrides: Partial<MonthlyPaymentProps> = {}) {
   const props: MonthlyPaymentProps = {
@@ -74,5 +74,66 @@ describe("RecalculateOverdueStatusUseCase", () => {
     await useCase.execute([paid, overdue], now);
 
     expect(mockRepo.update).not.toHaveBeenCalled();
+  });
+
+  it("com studentsById, nunca transiciona registro anterior ao início do aluno", async () => {
+    const student = Student.create({
+      id: "s1",
+      userId: "user-1",
+      classId: "class-1",
+      name: "Aluno Teste",
+      birthDate: "2015-01-01",
+      grade: GRADES[0],
+      schoolName: "Escola",
+      guardianName: "Responsável",
+      phone: "11999999999",
+      supportStartDate: "2026-12-13",
+      monthlyPaymentCents: 20000,
+      paymentDay: 10,
+    }).value!;
+    const retroativo = makePayment({
+      month: 11,
+      year: 2026,
+      dueDate: "2026-11-10",
+    });
+    const now = new Date(Date.UTC(2026, 11, 20, 12));
+
+    const useCase = new RecalculateOverdueStatusUseCase(mockRepo);
+    await useCase.execute([retroativo], now, new Map([["s1", student]]));
+
+    expect(mockRepo.update).not.toHaveBeenCalled();
+  });
+
+  it("mês de início: não atrasa no dia de início e atrasa no dia seguinte", async () => {
+    const student = Student.create({
+      id: "s1",
+      userId: "user-1",
+      classId: "class-1",
+      name: "Aluno Teste",
+      birthDate: "2015-01-01",
+      grade: GRADES[0],
+      schoolName: "Escola",
+      guardianName: "Responsável",
+      phone: "11999999999",
+      supportStartDate: "2026-12-13",
+      monthlyPaymentCents: 20000,
+      paymentDay: 10,
+    }).value!;
+    const payment = makePayment({
+      month: 12,
+      year: 2026,
+      dueDate: "2026-12-13",
+    });
+    const studentsById = new Map([["s1", student]]);
+    const useCase = new RecalculateOverdueStatusUseCase(mockRepo);
+
+    await useCase.execute([payment], new Date(Date.UTC(2026, 11, 13, 12)), studentsById);
+    expect(mockRepo.update).not.toHaveBeenCalled();
+
+    await useCase.execute([payment], new Date(Date.UTC(2026, 11, 14, 12)), studentsById);
+    expect(mockRepo.update).toHaveBeenCalledWith("p1", {
+      status: "overdue",
+      overdueSinceDate: "2026-12-13",
+    });
   });
 });

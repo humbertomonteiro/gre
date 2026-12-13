@@ -259,6 +259,51 @@ describe("whatsappSettings/{uid}", () => {
   });
 });
 
+describe("financeSettings/{uid}", () => {
+  const validFinance = {
+    userId: OWNER,
+    lateFeeMode: "percent",
+    lateFeePercentBps: 200,
+    lateFeeFixedCents: 2000,
+  };
+
+  it("dono cria, lê, atualiza e apaga a própria configuração financeira", async () => {
+    const db = ownerDb();
+    const ref = doc(db, "financeSettings", OWNER);
+
+    await assertSucceeds(setDoc(ref, validFinance));
+    await assertSucceeds(getDoc(ref));
+    await assertSucceeds(
+      setDoc(ref, { ...validFinance, lateFeeMode: "fixed", lateFeeFixedCents: 1500 }, { merge: true })
+    );
+    await assertSucceeds(deleteDoc(ref));
+  });
+
+  it("outro usuário e anônimo não acessam a configuração financeira alheia", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "financeSettings", OWNER), validFinance);
+    });
+
+    await assertFails(getDoc(doc(otherDb(), "financeSettings", OWNER)));
+    await assertFails(
+      setDoc(doc(otherDb(), "financeSettings", OWNER), validFinance)
+    );
+    await assertFails(getDoc(doc(anonDb(), "financeSettings", OWNER)));
+    await assertFails(getDocs(collection(ownerDb(), "financeSettings")));
+  });
+
+  it("multa fora do formato é negada (modo, percentual e centavos)", async () => {
+    const db = ownerDb();
+    const ref = doc(db, "financeSettings", OWNER);
+
+    await assertFails(setDoc(ref, { ...validFinance, lateFeeMode: "juros" }));
+    await assertFails(setDoc(ref, { ...validFinance, lateFeePercentBps: 10001 }));
+    await assertFails(setDoc(ref, { ...validFinance, lateFeePercentBps: 2.5 }));
+    await assertFails(setDoc(ref, { ...validFinance, lateFeeFixedCents: -1 }));
+    await assertFails(setDoc(ref, { ...validFinance, userId: OTHER }));
+  });
+});
+
 describe("centavos inteiros e datas civis", () => {
   it("aluno com monthlyPaymentCents válido e datas civis é aceito", async () => {
     const db = ownerDb();
