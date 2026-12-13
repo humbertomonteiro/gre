@@ -80,18 +80,41 @@ interface PaymentModalProps {
 
 function PaymentModal({ item, onClose }: PaymentModalProps) {
   const toast = useToast();
-  const { registerPayment, updatePayment } = useMonthlyPayment();
-  const { student, payment, expectedValueCents, computedStatus, amountDueCents, daysLate, dueDate } = item;
+  const {
+    registerPayment,
+    updatePayment,
+    onTimeDiscountCents: configuredDiscountCents,
+  } = useMonthlyPayment();
+  const {
+    student,
+    payment,
+    expectedValueCents,
+    computedStatus,
+    amountDueCents,
+    daysLate,
+    dueDate,
+    isSettlementCharge,
+  } = item;
+  // O desconto configurado vale pela data do pagamento informada,
+  // mesmo se hoje a mensalidade já está vencida (pagamento
+  // retroativo em dia).
+  const onTimeDiscountCents = configuredDiscountCents;
 
   const isEdit = !!payment;
 
-  const [paidValue, setPaidValue] = useState(
-    formatCentsInput(
-      payment?.paidValueCents ??
-        (computedStatus === "overdue" ? amountDueCents : expectedValueCents)
-    )
-  );
   const [paidAt, setPaidAt] = useState(payment?.paidAtDate ?? todayCivil());
+  // Pagamento até o vencimento já vem com o desconto de
+  // pontualidade aplicado (exceto no acerto de rescisão).
+  const discountedFor = (date: string) =>
+    !isSettlementCharge && date <= dueDate
+      ? Math.max(0, expectedValueCents - onTimeDiscountCents)
+      : computedStatus === "overdue"
+        ? amountDueCents
+        : expectedValueCents;
+  const [paidValue, setPaidValue] = useState(
+    formatCentsInput(payment?.paidValueCents ?? discountedFor(paidAt))
+  );
+  const [paidValueTouched, setPaidValueTouched] = useState(false);
   const [notes, setNotes] = useState(payment?.notes ?? "");
   const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -189,6 +212,25 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             </div>
           </div>
 
+          {isSettlementCharge && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              <p className="text-xs font-medium text-amber-800">
+                Acerto de rescisão — recálculo do período utilizado no
+                cancelamento antecipado. Não tem desconto de pontualidade.
+              </p>
+            </div>
+          )}
+
+          {!isSettlementCharge && onTimeDiscountCents > 0 && paidAt <= dueDate && (
+            <div className="bg-green-50 border border-green-200 rounded-xl px-3 py-2">
+              <p className="text-xs font-medium text-green-800">
+                Desconto de pontualidade de {currency(onTimeDiscountCents)}{" "}
+                aplicado: {currency(Math.max(0, expectedValueCents - onTimeDiscountCents))}{" "}
+                pagando até {formatCivilDateBR(dueDate)}.
+              </p>
+            </div>
+          )}
+
           {computedStatus === "overdue" && (
             <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2">
               <p className="text-xs font-medium text-red-700">
@@ -213,7 +255,7 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
                 type="text"
                 inputMode="decimal"
                 value={paidValue}
-                onChange={(e) => { setPaidValue(e.target.value); clearError("paidValue"); }}
+                onChange={(e) => { setPaidValue(e.target.value); setPaidValueTouched(true); clearError("paidValue"); }}
                 className={inputWithIconClassName(Boolean(fieldErrors.paidValue), "text-gray-700")}
                 disabled={isLoading}
               />
@@ -222,7 +264,11 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
               <p className={`text-xs mt-1 font-medium ${diffCents > 0 ? "text-amber-700" : "text-green-700"}`}>
                 {diffCents > 0
                   ? `+ ${currency(diffCents)} acima da mensalidade (juros/multa)`
-                  : `${currency(Math.abs(diffCents))} de desconto aplicado`}
+                  : !isSettlementCharge &&
+                      paidAt <= dueDate &&
+                      Math.abs(diffCents) <= onTimeDiscountCents
+                    ? `${currency(Math.abs(diffCents))} de desconto de pontualidade`
+                    : `${currency(Math.abs(diffCents))} abaixo da mensalidade`}
               </p>
             )}
           </FormField>
@@ -237,7 +283,13 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             <input
               type="date"
               value={paidAt}
-              onChange={(e) => { setPaidAt(e.target.value); clearError("paidAt"); }}
+              onChange={(e) => {
+                setPaidAt(e.target.value);
+                clearError("paidAt");
+                if (!paidValueTouched && !payment?.paidValueCents) {
+                  setPaidValue(formatCentsInput(discountedFor(e.target.value)));
+                }
+              }}
               className={inputClassName(Boolean(fieldErrors.paidAt), "text-gray-700")}
               disabled={isLoading}
             />
@@ -257,6 +309,32 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
         </div>
 
         {/* Footer */}
+        {isEdit && payment?.status === "paid" && (
+          <div className="px-6 pb-3">
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={async () => {
+                setIsLoading(true);
+                const result = await updatePayment(payment.id, {
+                  status: "pending",
+                  paidValueCents: 0,
+                  discountCents: 0,
+                });
+                setIsLoading(false);
+                if (result.error) {
+                  toast.error(result.error);
+                } else {
+                  toast.success("Pagamento desfeito. A mensalidade voltou a ficar em aberto.");
+                  onClose();
+                }
+              }}
+              className="w-full min-h-11 py-2.5 border border-red-300 rounded-xl text-red-700 text-sm font-medium hover:bg-red-50 disabled:opacity-50"
+            >
+              Desfazer pagamento
+            </button>
+          </div>
+        )}
         <div className="flex gap-3 p-6 pt-0">
           <button
             type="button"
@@ -474,7 +552,17 @@ function PaymentRow({
   onRegister: () => void;
   onEdit: () => void;
 }) {
-  const { student, payment, computedStatus, dueDate, expectedValueCents, daysLate, amountDueCents } = item;
+  const {
+    student,
+    payment,
+    computedStatus,
+    dueDate,
+    expectedValueCents,
+    daysLate,
+    amountDueCents,
+    onTimeDiscountCents,
+    isSettlementCharge,
+  } = item;
   const cfg = STATUS_CONFIG[computedStatus];
   const whatsappMessage =
     computedStatus === "overdue"
@@ -502,7 +590,9 @@ function PaymentRow({
       {/* Nome + série */}
       <div className="flex-1 min-w-0">
         <p className="text-sm font-semibold text-slate-800 truncate">{student.name}</p>
-        <p className="text-xs text-slate-500 truncate">{student.grade}</p>
+        <p className="text-xs text-slate-500 truncate">
+          {isSettlementCharge ? "Acerto de rescisão" : student.grade}
+        </p>
       </div>
 
       {/* Vencimento */}
@@ -520,6 +610,16 @@ function PaymentRow({
         {payment?.paidValueCents !== undefined && payment.paidValueCents !== expectedValueCents && (
           <p className={`text-xs font-semibold ${payment.paidValueCents > expectedValueCents ? "text-amber-700" : "text-green-700"}`}>
             Pago: {currency(payment.paidValueCents)}
+          </p>
+        )}
+        {computedStatus === "pending" && onTimeDiscountCents > 0 && (
+          <p className="text-xs font-semibold text-green-700">
+            {currency(amountDueCents)} com desconto até o vencimento
+          </p>
+        )}
+        {computedStatus === "paid" && (payment?.discountCents ?? 0) > 0 && (
+          <p className="text-xs font-semibold text-green-700">
+            Desconto de pontualidade: {currency(payment?.discountCents ?? 0)}
           </p>
         )}
         {computedStatus === "overdue" && (
@@ -623,9 +723,10 @@ export default function FinancePage() {
   const totalRecebido = inContractView
     .filter((v) => v.computedStatus === "paid")
     .reduce((s, v) => s + (v.payment?.paidValueCents ?? v.expectedValueCents), 0);
+  // Pendente em dia já considera o desconto de pontualidade.
   const totalPendente = inContractView
     .filter((v) => v.computedStatus === "pending")
-    .reduce((s, v) => s + v.expectedValueCents, 0);
+    .reduce((s, v) => s + v.amountDueCents, 0);
   const totalAtrasado = inContractView
     .filter((v) => v.computedStatus === "overdue")
     .reduce((s, v) => s + v.amountDueCents, 0);

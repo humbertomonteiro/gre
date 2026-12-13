@@ -284,3 +284,58 @@ describe("buildNotificationViews (notificações independentes da navegação)",
     expect(pendingTodayItems).toEqual([]);
   });
 });
+
+describe("desconto de pontualidade e acerto na visão do mês", () => {
+  const lateFee = { mode: "fixed" as const, fixedCents: 2000, percentBps: 200 };
+  const BEFORE_DUE = new Date(Date.UTC(2026, 11, 5, 12)); // 05/12/2026
+
+  it("mensalidade em aberto em dia mostra o valor com desconto", () => {
+    const student = makeStudent("s1", "2026-01-05", 10);
+    const { views } = buildMonthView(
+      [student],
+      [],
+      12,
+      2026,
+      BEFORE_DUE,
+      lateFee,
+      2000
+    );
+    expect(views[0].expectedValueCents).toBe(20000);
+    expect(views[0].onTimeDiscountCents).toBe(2000);
+    expect(views[0].amountDueCents).toBe(18000);
+  });
+
+  it("acerto de rescisão aparece como linha própria no mês do vencimento", () => {
+    const student = makeStudent("s1", "2026-01-05", 10);
+    const charge = makePayment("acerto-1", "s1", 12, 2026, {
+      expectedValueCents: 12000,
+      kind: "acerto-rescisao",
+      label: "Acerto de rescisão",
+      settlement: {
+        terminationDate: "2026-11-20",
+        usedMonths: 3,
+        contractedMonths: 7,
+        usedMonthlyCents: 18000,
+        chargedMonthlyCents: 14000,
+        monthlyDifferenceCents: 4000,
+      },
+    });
+    const { views } = buildMonthView(
+      [student],
+      [charge],
+      12,
+      2026,
+      BEFORE_DUE,
+      lateFee,
+      2000
+    );
+    const settlementView = views.find((view) => view.isSettlementCharge);
+    expect(settlementView).toBeDefined();
+    expect(settlementView!.expectedValueCents).toBe(12000);
+    expect(settlementView!.onTimeDiscountCents).toBe(0);
+    expect(settlementView!.amountDueCents).toBe(12000);
+    expect(settlementView!.inContract).toBe(true);
+    // A mensalidade do mês continua existindo ao lado do acerto.
+    expect(views.some((view) => !view.isSettlementCharge)).toBe(true);
+  });
+});

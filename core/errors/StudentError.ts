@@ -24,6 +24,8 @@ export type StudentErrorFild =
   | "contractEndDate"
   | "contractTerminatedAt"
   | "contractRenewals"
+  | "educationLevel"
+  | "pricingPlan"
   | "userId";
 
 export class StudentError extends AppError {

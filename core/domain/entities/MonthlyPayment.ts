@@ -109,9 +109,18 @@ export class MonthlyPayment {
       toCivilDate(props.overdueSince) ??
       (props.status === "overdue" ? dueDate : undefined);
 
+    const discountCents =
+      props.discountCents !== undefined && isValidCents(props.discountCents)
+        ? props.discountCents
+        : undefined;
+    const kind =
+      props.kind === "acerto-rescisao" ? "acerto-rescisao" : undefined;
+
     const normalized: MonthlyPaymentProps = {
       ...props,
       dueDate,
+      discountCents,
+      kind,
       expectedValueCents,
       expectedValue: isValidCents(expectedValueCents)
         ? centsToReais(expectedValueCents)
@@ -185,6 +194,13 @@ export class MonthlyPayment {
       }
     }
 
+    if (
+      input.discountCents !== undefined &&
+      !isValidCents(input.discountCents)
+    ) {
+      delete normalized.discountCents;
+    }
+
     // Updates também não podem carregar `undefined` para o Firestore.
     for (const key of Object.keys(normalized) as Array<
       keyof UpdatePaymentInput
@@ -256,6 +272,22 @@ export class MonthlyPayment {
         "Data de início do atraso inválida."
       );
 
+    if (
+      props.discountCents !== undefined &&
+      (!isValidCents(props.discountCents) || props.discountCents < 0)
+    )
+      return new MonthlyPaymentError(
+        "paidValue",
+        "Desconto não pode ser negativo."
+      );
+
+    if (
+      props.kind !== undefined &&
+      props.kind !== "mensalidade" &&
+      props.kind !== "acerto-rescisao"
+    )
+      return new MonthlyPaymentError("status", "Tipo de cobrança inválido.");
+
     const validStatuses: PaymentStatus[] = ["pending", "paid", "overdue"];
     if (!props.status || !validStatuses.includes(props.status))
       return new MonthlyPaymentError("status", "Status inválido.");
@@ -290,6 +322,12 @@ export class MonthlyPayment {
   /** @deprecated Instante legado do início do atraso (transição). */
   get overdueSince() { return this.props.overdueSince; }
   get reminders() { return this.props.reminders; }
+  get discountCents() { return this.props.discountCents ?? 0; }
+  get kind() { return this.props.kind ?? "mensalidade"; }
+  get label() { return this.props.label; }
+  get settlement() { return this.props.settlement; }
+  /** Cobrança de acerto de rescisão (fora do período do contrato, mas devida). */
+  get isSettlementCharge() { return this.kind === "acerto-rescisao"; }
   get notes() { return this.props.notes; }
   get createdAt() { return this.props.createdAt; }
   get updatedAt() { return this.props.updatedAt; }
@@ -371,10 +409,16 @@ export class MonthlyPayment {
     return MonthlyPayment.calculateMonthsLate(this.effectiveOverdueSince(), now);
   }
 
-  /** Valor atualmente devido em centavos, já considerando a multa por atraso configurada. */
+  /**
+   * Valor atualmente devido em centavos: com multa quando
+   * atrasado; com o desconto de pontualidade enquanto dentro do
+   * prazo (mensalidades apenas — o acerto de rescisão não tem
+   * desconto).
+   */
   public amountDueCents(
     now: Date = new Date(),
-    lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+    lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
+    onTimeDiscountCents = 0
   ): number {
     if (this.props.status === "paid") {
       return this.props.paidValueCents ?? this.props.expectedValueCents;
@@ -384,6 +428,12 @@ export class MonthlyPayment {
         this.props.expectedValueCents,
         this.monthsLate(now),
         lateFee
+      );
+    }
+    if (!this.isSettlementCharge && onTimeDiscountCents > 0) {
+      return (
+        this.props.expectedValueCents -
+        Math.min(onTimeDiscountCents, this.props.expectedValueCents)
       );
     }
     return this.props.expectedValueCents;
@@ -414,6 +464,9 @@ export class MonthlyPayment {
     channel: ReminderChannel = "whatsapp"
   ): ReminderType | null {
     if (this.props.status === "paid") return null;
+    // O acerto de rescisão é cobrado na tela/portal; os lembretes
+    // automáticos falam de mensalidade e não se aplicam a ele.
+    if (this.isSettlementCharge) return null;
 
     const reminders = this.channelLog(channel);
     const today = todayCivil(now);

@@ -2,6 +2,8 @@ import { MonthlyPayment } from "../../domain/entities";
 import { CivilDate } from "../../application/dates/civilDate";
 
 export type PaymentStatus = "pending" | "paid" | "overdue";
+/** Natureza da cobrança: mensalidade regular ou acerto de rescisão. */
+export type PaymentKind = "mensalidade" | "acerto-rescisao";
 export type ReminderType = "upcoming" | "dueToday" | "overdue";
 export type ReminderChannel = "whatsapp" | "email";
 
@@ -61,6 +63,21 @@ export interface MonthlyPaymentProps {
   reminders?: PaymentReminderLog;
   /** Observação livre: juros, desconto, etc. */
   notes?: string;
+  /** Desconto de pontualidade concedido neste pagamento, em centavos. */
+  discountCents?: number;
+  /** Natureza da cobrança (ausente = mensalidade). */
+  kind?: PaymentKind;
+  /** Rótulo da cobrança (ex.: "Acerto de rescisão"). */
+  label?: string;
+  /** Demonstrativo do acerto de rescisão (quando kind = "acerto-rescisao"). */
+  settlement?: {
+    terminationDate: CivilDate;
+    usedMonths: number;
+    contractedMonths: number;
+    usedMonthlyCents: number;
+    chargedMonthlyCents: number;
+    monthlyDifferenceCents: number;
+  };
   createdAt: Date;
   updatedAt?: Date;
 }
@@ -76,6 +93,8 @@ export interface RegisterPaymentInput {
 
 export interface UpdatePaymentInput {
   paidValueCents?: number;
+  /** Desconto de pontualidade concedido, em centavos (0 limpa o desconto). */
+  discountCents?: number;
   /** @deprecated Valor pago legado em reais decimais (transição). */
   paidValue?: number;
   paidAtDate?: CivilDate;

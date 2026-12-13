@@ -7,6 +7,7 @@ import { ArrowLeft, Printer, Settings2 } from "lucide-react";
 import { useStudent } from "@/app/contexts/StudentsContext";
 import { useClasse } from "@/app/contexts/ClassesContext";
 import { useSchoolSettings } from "@/app/contexts/SchoolSettingsContext";
+import { usePricingSettings } from "@/app/contexts/PricingSettingsContext";
 import { ListSkeleton } from "@/app/components/feedback/Skeleton";
 import ErrorState from "@/app/components/feedback/ErrorState";
 import DocumentView from "@/app/components/documents/DocumentView";
@@ -50,6 +51,7 @@ function DocumentosContent() {
   } = useStudent();
   const { classes } = useClasse();
   const { settings: schoolSettings } = useSchoolSettings();
+  const { settings: pricingSettings } = usePricingSettings();
 
   const student = students.find((s) => s.id === id);
   const studentClass = classes.find((c) => c.id === student?.classId);
@@ -181,6 +183,7 @@ function DocumentosContent() {
       // lida de financeSettings e traduzida para a regra dos
       // documentos. Sem leitura, vira lacuna no texto.
       lateFeeRule,
+      pricing: pricingSettings,
       today: todayCivil(),
     },
     options

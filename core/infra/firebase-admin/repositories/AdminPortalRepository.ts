@@ -124,6 +124,9 @@ function toPaymentRecord(
     paidAtDate: dateField(data.paidAtDate) ?? dateField(data.paidAt),
     overdueSinceDate:
       dateField(data.overdueSinceDate) ?? dateField(data.overdueSince),
+    discountCents: cents(data.discountCents, undefined),
+    kind: typeof data.kind === "string" ? data.kind : undefined,
+    label: typeof data.label === "string" ? data.label : undefined,
   };
 }
 

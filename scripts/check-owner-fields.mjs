@@ -35,6 +35,7 @@ const COLLECTIONS = [
   "whatsappSettings",
   "schoolSettings",
   "financeSettings",
+  "pricingSettings",
 ];
 
 let problems = 0;

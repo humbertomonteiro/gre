@@ -55,6 +55,14 @@ export interface PortalPaymentView {
   status: "paid" | "pending" | "overdue";
   statusLabel: string;
   daysLate: number;
+  /** Desconto de pontualidade disponível enquanto em dia (centavos). */
+  onTimeDiscountCents: number;
+  /** Desconto de pontualidade concedido no pagamento (centavos). */
+  discountCents: number;
+  /** Cobrança de acerto de rescisão. */
+  isSettlementCharge: boolean;
+  /** Rótulo da cobrança (ex.: "Acerto de rescisão"). */
+  label: string | null;
 }
 
 export interface PortalPublicationView {

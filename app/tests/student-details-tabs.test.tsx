@@ -58,6 +58,18 @@ jest.mock("@/app/contexts/ClassesContext", () => ({
   useClasse: () => ({ classes: [] }),
 }));
 
+jest.mock("@/app/contexts/PricingSettingsContext", () => ({
+  usePricingSettings: () => ({
+    settings: {
+      userId: "dono-1",
+      semesters: [],
+      onTimeDiscountCents: 2000,
+      contractClauses: [],
+    },
+    save: jest.fn(),
+  }),
+}));
+
 jest.mock("@/app/contexts/StudentsContext", () => ({
   useStudent: () => ({ updateStudent: jest.fn() }),
 }));

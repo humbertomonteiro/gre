@@ -7,6 +7,7 @@ import { TransactionsProvider } from "./contexts/TransactionContext";
 import { NotesProvider } from "./contexts/NotesContext";
 import { MonthlyPaymentProvider } from "./contexts/MonthlyPaymentContext";
 import { SchoolSettingsProvider } from "./contexts/SchoolSettingsContext";
+import { PricingSettingsProvider } from "./contexts/PricingSettingsContext";
 import { ToastProvider } from "./components/feedback/Toast";
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -14,6 +15,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <ToastProvider>
       <UserProvider>
         <SchoolSettingsProvider>
+          <PricingSettingsProvider>
           <StudentsProvider>
             <ClassesProvider>
               <TransactionsProvider>
@@ -23,6 +25,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
               </TransactionsProvider>
             </ClassesProvider>
           </StudentsProvider>
+          </PricingSettingsProvider>
         </SchoolSettingsProvider>
       </UserProvider>
     </ToastProvider>

@@ -46,6 +46,9 @@ export interface PortalPaymentRecord {
   status: "pending" | "paid" | "overdue";
   paidAtDate?: string;
   overdueSinceDate?: string;
+  discountCents?: number;
+  kind?: string;
+  label?: string;
 }
 
 export interface PortalSettingsRecord {

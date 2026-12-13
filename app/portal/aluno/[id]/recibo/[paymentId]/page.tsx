@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
 import { formatDateBR } from "../../../../lib";
+import { formatCents } from "@/core/application/money/money";
 import { usePortalData } from "../../../../usePortalData";
 
 interface ReceiptView {
@@ -15,6 +16,9 @@ interface ReceiptView {
   amountLabel: string;
   paidAtDate: string;
   dueDate: string;
+  expectedValueCents: number;
+  discountCents: number;
+  isSettlementCharge: boolean;
 }
 
 /** Recibo imprimível de uma mensalidade paga. */
@@ -84,6 +88,24 @@ export default function PortalReciboPage() {
             <dt className="text-sm text-slate-500">Data do pagamento</dt>
             <dd className="font-medium">{formatDateBR(receipt.paidAtDate)}</dd>
           </div>
+          {!receipt.isSettlementCharge && receipt.discountCents > 0 && (
+            <>
+              <div>
+                <dt className="text-sm text-slate-500">Mensalidade</dt>
+                <dd className="font-medium">
+                  {formatCents(receipt.expectedValueCents)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-sm text-slate-500">
+                  Desconto de pontualidade
+                </dt>
+                <dd className="font-medium">
+                  − {formatCents(receipt.discountCents)}
+                </dd>
+              </div>
+            </>
+          )}
           <div>
             <dt className="text-sm text-slate-500">Valor recebido</dt>
             <dd className="text-lg font-semibold">{receipt.amountLabel}</dd>
@@ -92,7 +114,11 @@ export default function PortalReciboPage() {
 
         <p className="mt-8 text-sm text-slate-600">
           Recebemos de {receipt.guardianName} o valor de {receipt.amountLabel}{" "}
-          referente à mensalidade de {receipt.competenceLabel} do aluno{" "}
+          referente{" "}
+          {receipt.isSettlementCharge
+            ? "ao acerto de rescisão"
+            : `à mensalidade de ${receipt.competenceLabel}`}{" "}
+          do aluno{" "}
           {receipt.studentName}.
         </p>
 

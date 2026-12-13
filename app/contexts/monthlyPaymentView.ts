@@ -37,6 +37,10 @@ import {
 export interface StudentPaymentView {
   student: Student;
   payment: MonthlyPaymentProps | null; // null = sem registro no Firestore
+  /** Cobrança de acerto de rescisão (devida mesmo fora do período do contrato). */
+  isSettlementCharge: boolean;
+  /** Desconto de pontualidade disponível enquanto em dia (centavos). */
+  onTimeDiscountCents: number;
   /** Status calculado: pago, atrasado (fato), pendente, previsto ou fora do contrato. */
   computedStatus: PaymentStatus | "future" | "outsideContract";
   /** A competência está dentro do período do contrato do aluno? */
@@ -65,12 +69,17 @@ function buildView(
   month: number,
   year: number,
   now: Date,
-  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
+  onTimeDiscountCents = 0
 ): StudentPaymentView | null {
   const dueDate = record?.dueDate ?? student.dueDateInMonth(month, year);
   if (!dueDate) return null;
 
-  const inContract = student.isMonthInContract(month, year);
+  const isSettlementCharge = record?.isSettlementCharge ?? false;
+  // O acerto de rescisão nasce da rescisão: é devido mesmo com a
+  // competência fora do período do contrato.
+  const inContract =
+    isSettlementCharge || student.isMonthInContract(month, year);
 
   const today = todayCivil(now);
   const todayParts = parseCivilDate(today)!;
@@ -101,7 +110,7 @@ function buildView(
   } else if (record) {
     daysLate = record.daysLate(now);
     monthsLate = record.monthsLate(now);
-    amountDueCents = record.amountDueCents(now, lateFee);
+    amountDueCents = record.amountDueCents(now, lateFee, onTimeDiscountCents);
   } else if (computedStatus === "overdue") {
     daysLate = Math.max(0, diffDaysCivil(today, dueDate));
     monthsLate = MonthlyPayment.calculateMonthsLate(dueDate, now);
@@ -110,11 +119,24 @@ function buildView(
       monthsLate,
       lateFee
     );
+  } else if (computedStatus === "pending" || computedStatus === "future") {
+    // Em dia: o valor devido já reflete o desconto de pontualidade.
+    amountDueCents =
+      expectedValueCents -
+      Math.min(onTimeDiscountCents, expectedValueCents);
   }
+
+  const discountAvailable =
+    !isSettlementCharge &&
+    (computedStatus === "pending" || computedStatus === "future")
+      ? Math.min(onTimeDiscountCents, expectedValueCents)
+      : 0;
 
   return {
     student,
     payment: record?.toDTO() ?? null,
+    isSettlementCharge,
+    onTimeDiscountCents: discountAvailable,
     computedStatus,
     inContract,
     dueDate,
@@ -132,7 +154,8 @@ export function buildMonthView(
   month: number,
   year: number,
   now: Date = new Date(),
-  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
+  onTimeDiscountCents = 0
 ): MonthViewResult {
   const views: StudentPaymentView[] = [];
   const notStartedStudents: Student[] = [];
@@ -142,12 +165,40 @@ export function buildMonthView(
       notStartedStudents.push(student);
       continue;
     }
-    const record = records.find((r) => r.studentId === student.id) ?? null;
-    const view = buildView(student, record, month, year, now, lateFee);
+    const studentRecords = records.filter((r) => r.studentId === student.id);
+    const record =
+      studentRecords.find((r) => !r.isSettlementCharge) ?? null;
+    const view = buildView(
+      student,
+      record,
+      month,
+      year,
+      now,
+      lateFee,
+      onTimeDiscountCents
+    );
     if (view) views.push(view);
+    // Cobranças de acerto da competência aparecem como itens
+    // próprios, ao lado da mensalidade do mês.
+    for (const charge of studentRecords.filter((r) => r.isSettlementCharge)) {
+      const chargeView = buildView(
+        student,
+        charge,
+        month,
+        year,
+        now,
+        lateFee,
+        onTimeDiscountCents
+      );
+      if (chargeView) views.push(chargeView);
+    }
   }
 
-  views.sort((a, b) => a.student.paymentDay - b.student.paymentDay);
+  views.sort(
+    (a, b) =>
+      a.student.paymentDay - b.student.paymentDay ||
+      Number(a.isSettlementCharge) - Number(b.isSettlementCharge)
+  );
   return { views, notStartedStudents };
 }
 
@@ -165,7 +216,8 @@ export function buildNotificationViews(
   students: Student[],
   allRecords: MonthlyPayment[],
   now: Date = new Date(),
-  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
+  onTimeDiscountCents = 0
 ): NotificationViews {
   const today = parseCivilDate(todayCivil(now))!;
   const overdueItems: StudentPaymentView[] = [];
@@ -176,11 +228,11 @@ export function buildNotificationViews(
       (r) =>
         r.studentId === student.id &&
         student.hasStartedByMonth(r.month, r.year) &&
-        student.isMonthInContract(r.month, r.year)
+        (r.isSettlementCharge || student.isMonthInContract(r.month, r.year))
     );
 
     for (const record of studentRecords) {
-      const view = buildView(student, record, record.month, record.year, now, lateFee);
+      const view = buildView(student, record, record.month, record.year, now, lateFee, onTimeDiscountCents);
       if (!view) continue;
       if (view.computedStatus === "overdue") overdueItems.push(view);
       if (
@@ -201,7 +253,7 @@ export function buildNotificationViews(
       student.hasStartedByMonth(today.month, today.year) &&
       student.isMonthInContract(today.month, today.year)
     ) {
-      const view = buildView(student, null, today.month, today.year, now, lateFee);
+      const view = buildView(student, null, today.month, today.year, now, lateFee, onTimeDiscountCents);
       if (view?.computedStatus === "overdue") overdueItems.push(view);
       if (view?.computedStatus === "pending" && view.dueDate === todayCivil(now)) {
         pendingTodayItems.push(view);

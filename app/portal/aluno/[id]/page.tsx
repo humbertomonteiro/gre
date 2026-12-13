@@ -211,7 +211,9 @@ export default function PortalAlunoPage() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-medium text-slate-900">
-                    {competenceLabel(payment.month, payment.year)}
+                    {payment.isSettlementCharge
+                      ? "Acerto de rescisão"
+                      : competenceLabel(payment.month, payment.year)}
                   </p>
                   <StatusBadge payment={payment} />
                 </div>
@@ -220,7 +222,10 @@ export default function PortalAlunoPage() {
                   {formatCents(payment.expectedValueCents)}
                   {payment.status === "overdue"
                     ? ` · atualizado ${formatCents(payment.amountDueCents)}`
-                    : ""}
+                    : payment.status === "pending" &&
+                        payment.onTimeDiscountCents > 0
+                      ? ` · ${formatCents(payment.amountDueCents)} com desconto de pontualidade até o vencimento`
+                      : ""}
                 </p>
                 {payment.status === "paid" && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-600">
@@ -229,6 +234,9 @@ export default function PortalAlunoPage() {
                       {formatCents(
                         payment.paidValueCents ?? payment.expectedValueCents
                       )}
+                      {payment.discountCents > 0
+                        ? ` (desconto de pontualidade de ${formatCents(payment.discountCents)})`
+                        : ""}
                     </span>
                     <Link
                       href={`/portal/aluno/${student.id}/recibo/${payment.id}`}

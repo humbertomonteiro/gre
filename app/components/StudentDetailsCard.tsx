@@ -64,10 +64,24 @@ import {
   parseMoneyInput,
 } from "@/core/application/money/money";
 import {
+  addDaysCivil,
   compareCivilDates,
+  dueDateFor,
   formatCivilDateBR,
+  parseCivilDate,
   todayCivil,
 } from "@/core/application/dates/civilDate";
+import { usePricingSettings } from "../contexts/PricingSettingsContext";
+import PricingPlanFields, {
+  durationToValue,
+  parseDurationValue,
+  planSuggestion,
+} from "./PricingPlanFields";
+import {
+  buildPricingPlan,
+  calculateTerminationSettlement,
+} from "@/core/application/pricing/pricing";
+import { makeUpsertMonthlyPaymentUseCase } from "@/core/main/factories/monthlyPayment/makeUpsertMonthlyPaymentUseCase";
 import {
   contractDurationLabel,
   ContractDurationMonths,
@@ -122,7 +136,8 @@ export default function StudentDetailsCard({
     loadError: historyError,
     loadHistory,
   } = usePaymentHistory();
-  const { lateFeeConfig } = useMonthlyPayment();
+  const { lateFeeConfig, reload: reloadPayments } = useMonthlyPayment();
+  const { settings: pricingSettings } = usePricingSettings();
 
   const [activeTab, setActiveTab] = useState<Tab>("dados");
   const [isEditing, setIsEditing] = useState(mode === "edit");
@@ -161,7 +176,12 @@ export default function StudentDetailsCard({
     useState<string>("indefinido");
   const [contractStart, setContractStart] = useState("");
   const [renewDuration, setRenewDuration] = useState<string>("6");
+  const [contractLevel, setContractLevel] = useState("");
+  const [contractMonthlyText, setContractMonthlyText] = useState("");
+  const [renewLevel, setRenewLevel] = useState("");
+  const [renewMonthlyText, setRenewMonthlyText] = useState("");
   const [terminationDate, setTerminationDate] = useState(todayCivil());
+  const [settlementDueDate, setSettlementDueDate] = useState("");
   const [terminationReason, setTerminationReason] = useState("");
   const [isSavingContract, setIsSavingContract] = useState(false);
 
@@ -254,6 +274,13 @@ export default function StudentDetailsCard({
       const resultUpdate = await updateStudentUsecase.execute(student.id, {
         ...editedStudent,
         monthlyPaymentCents,
+        educationLevel: editedStudent.educationLevel || null,
+        pricingPlan: planSnapshotFor(
+          editedStudent.educationLevel ?? "",
+          durationToValue(editedStudent.contractDurationMonths),
+          editedStudent.contractStartDate ?? editedStudent.supportStartDate,
+          monthlyPaymentCents
+        ),
       });
 
       if (!resultUpdate.isSuccess || !resultUpdate.value) {
@@ -408,7 +435,55 @@ export default function StudentDetailsCard({
   };
 
   const parseDuration = (value: string): ContractDurationMonths =>
-    value === "6" ? 6 : value === "12" ? 12 : null;
+    parseDurationValue(value);
+
+  /**
+   * Plano a gravar a partir das seleções atuais: sugestão nova da
+   * tabela quando houver; sem sugestão, mantém o plano vigente se
+   * nível e duração forem os mesmos; sem nível, sem plano.
+   */
+  const planSnapshotFor = (
+    level: string,
+    durationValue: string,
+    startDate: string,
+    chargedMonthlyCents: number | null
+  ) => {
+    if (!level) return null;
+    const suggestion = planSuggestion(
+      pricingSettings,
+      startDate,
+      level,
+      durationValue
+    );
+    if (suggestion && chargedMonthlyCents !== null && chargedMonthlyCents > 0) {
+      return buildPricingPlan(suggestion, chargedMonthlyCents);
+    }
+    const current = student.pricingPlan;
+    if (
+      current &&
+      current.level === level &&
+      current.months === parseDurationValue(durationValue)
+    ) {
+      return current;
+    }
+    return null;
+  };
+
+  /** Aplica a mensalidade da tabela ao campo de texto informado. */
+  const applySuggestionTo = (
+    level: string,
+    durationValue: string,
+    startDate: string,
+    setText: (text: string) => void
+  ) => {
+    const suggestion = planSuggestion(
+      pricingSettings,
+      startDate,
+      level,
+      durationValue
+    );
+    if (suggestion) setText(formatCentsInput(suggestion.monthlyCents));
+  };
 
   const saveContractUpdate = async (
     updates: Partial<StudentProps>,
@@ -440,16 +515,43 @@ export default function StudentDetailsCard({
   };
 
   const handleEditContract = () => {
+    const monthlyCents = parseMoneyInput(contractMonthlyText);
+    if (monthlyCents === null || monthlyCents <= 0) {
+      toast.error("Informe uma mensalidade válida.");
+      return;
+    }
     void saveContractUpdate(
       {
         contractDurationMonths: parseDuration(contractDuration),
         contractStartDate: contractStart || student.contractStartDate,
+        educationLevel: contractLevel || null,
+        monthlyPaymentCents: monthlyCents,
+        pricingPlan: planSnapshotFor(
+          contractLevel,
+          contractDuration,
+          contractStart || student.contractStartDate,
+          monthlyCents
+        ),
       },
       "Contrato atualizado."
     );
   };
 
+  /** Início do novo período na renovação (para a sugestão da tabela). */
+  const renewalStartDate = (): string => {
+    const contract = student.contractInfo();
+    if (contract.status === "vigente" && contract.endDate) {
+      return addDaysCivil(contract.endDate, 1);
+    }
+    return todayCivil();
+  };
+
   const handleRenewContract = () => {
+    const monthlyCents = parseMoneyInput(renewMonthlyText);
+    if (monthlyCents === null || monthlyCents <= 0) {
+      toast.error("Informe uma mensalidade válida.");
+      return;
+    }
     const renewed = student.renewContract(parseDuration(renewDuration));
     if (!renewed.isSuccess || !renewed.value) {
       toast.error(
@@ -457,10 +559,49 @@ export default function StudentDetailsCard({
       );
       return;
     }
-    void saveContractUpdate(renewed.value.toDTO(), "Contrato renovado.");
+    void saveContractUpdate(
+      {
+        ...renewed.value.toDTO(),
+        educationLevel: renewLevel || null,
+        monthlyPaymentCents: monthlyCents,
+        pricingPlan: planSnapshotFor(
+          renewLevel,
+          renewDuration,
+          renewalStartDate(),
+          monthlyCents
+        ),
+      },
+      "Contrato renovado."
+    );
   };
 
-  const handleTerminateContract = () => {
+  /** Acerto de rescisão calculado para a data informada (ou null). */
+  const terminationSettlement = () =>
+    calculateTerminationSettlement({
+      plan: student.pricingPlan,
+      contractStartDate: student.contractStartDate,
+      contractEndDate: student.contractInfo().endDate,
+      terminatedAt: terminationDate,
+      chargedMonthlyCents: student.monthlyPaymentCents,
+    });
+
+  const defaultSettlementDueDate = (fromDate: string): string => {
+    const parts = parseCivilDate(fromDate);
+    if (!parts) return "";
+    const nextMonth = parts.month === 12 ? 1 : parts.month + 1;
+    const nextYear = parts.month === 12 ? parts.year + 1 : parts.year;
+    return dueDateFor(nextYear, nextMonth, student.paymentDay);
+  };
+
+  const handleTerminateContract = async () => {
+    if (isSavingContract) return;
+    const settlement = terminationSettlement();
+    const dueDate = settlementDueDate || defaultSettlementDueDate(terminationDate);
+    if (settlement && !dueDate) {
+      toast.error("Informe o vencimento do acerto de rescisão.");
+      return;
+    }
+
     const terminated = student.terminateContract(
       terminationDate,
       terminationReason.trim() || null
@@ -471,19 +612,120 @@ export default function StudentDetailsCard({
       );
       return;
     }
-    void saveContractUpdate(terminated.value.toDTO(), "Contrato rescindido.");
+
+    setIsSavingContract(true);
+    try {
+      const result = await makeUpdateStudentUseCase().execute(
+        student.id,
+        terminated.value.toDTO()
+      );
+      if (!result.isSuccess || !result.value) {
+        toast.error(
+          friendlyErrorMessage(result.error, "Não foi possível rescindir o contrato.")
+        );
+        return;
+      }
+      updateStudent(result.value);
+
+      // Recálculo vira cobrança no financeiro (decisão do Humberto):
+      // lançamento próprio "Acerto de rescisão", pagável como as
+      // demais mensalidades.
+      if (settlement) {
+        const dueParts = parseCivilDate(dueDate)!;
+        const existing = await new FirebaseMonthlyPaymentRepository()
+          .findByStudent(student.id, student.userId)
+          .catch(() => []);
+        const alreadyCharged = existing.some(
+          (payment) =>
+            payment.kind === "acerto-rescisao" &&
+            payment.settlement?.terminationDate === terminationDate
+        );
+        if (!alreadyCharged) {
+          const charge = await makeUpsertMonthlyPaymentUseCase().execute({
+            id: crypto.randomUUID(),
+            createdAt: new Date(),
+            studentId: student.id,
+            userId: student.userId,
+            month: dueParts.month,
+            year: dueParts.year,
+            dueDay: dueParts.day,
+            dueDate,
+            expectedValueCents: settlement.amountCents,
+            status: "pending",
+            kind: "acerto-rescisao",
+            label: "Acerto de rescisão",
+            settlement: {
+              terminationDate,
+              usedMonths: settlement.usedMonths,
+              contractedMonths: settlement.contractedMonths,
+              usedMonthlyCents: settlement.usedMonthlyCents,
+              chargedMonthlyCents: settlement.chargedMonthlyCents,
+              monthlyDifferenceCents: settlement.monthlyDifferenceCents,
+            },
+          });
+          if (!charge.isSuccess) {
+            toast.error(
+              friendlyErrorMessage(
+                charge.error,
+                "Contrato rescindido, mas não foi possível gerar a cobrança do acerto. Gere o termo e confira o financeiro."
+              )
+            );
+            setContractAction("none");
+            return;
+          }
+        }
+        await reloadPayments();
+        toast.success(
+          `Contrato rescindido. Acerto de ${formatCents(settlement.amountCents)} gerado no financeiro.`
+        );
+      } else {
+        toast.success("Contrato rescindido.");
+      }
+      setContractAction("none");
+    } catch (error) {
+      toast.error(
+        friendlyErrorMessage(error, "Erro inesperado ao rescindir o contrato.")
+      );
+    } finally {
+      setIsSavingContract(false);
+    }
   };
 
   const openContractEdit = () => {
-    setContractDuration(
-      student.contractDurationMonths === 6
-        ? "6"
-        : student.contractDurationMonths === 12
-          ? "12"
-          : "indefinido"
-    );
+    setContractDuration(durationToValue(student.contractDurationMonths));
     setContractStart(student.contractStartDate);
+    setContractLevel(student.educationLevel ?? "");
+    setContractMonthlyText(formatCentsInput(student.monthlyPaymentCents));
     setContractAction("edit");
+  };
+
+  const openRenew = () => {
+    setRenewDuration(
+      student.contractDurationMonths
+        ? String(student.contractDurationMonths)
+        : "6"
+    );
+    setRenewLevel(student.educationLevel ?? "");
+    const start = renewalStartDate();
+    const suggestion = planSuggestion(
+      pricingSettings,
+      start,
+      student.educationLevel ?? "",
+      student.contractDurationMonths
+        ? String(student.contractDurationMonths)
+        : "6"
+    );
+    setRenewMonthlyText(
+      formatCentsInput(suggestion?.monthlyCents ?? student.monthlyPaymentCents)
+    );
+    setContractAction("renew");
+  };
+
+  const openTerminate = () => {
+    const today = todayCivil();
+    setTerminationDate(today);
+    setSettlementDueDate(defaultSettlementDueDate(today));
+    setContractAction("terminate");
   };
 
   const handleTabKeyDown = (e: React.KeyboardEvent, index: number) => {
@@ -942,44 +1184,66 @@ export default function StudentDetailsCard({
             </div>
 
             <div className="grid grid-cols-2 gap-4">
-              <FormField name="contractDurationMonths" label="Duração do Contrato">
-                <select
-                  value={
-                    editedStudent.contractDurationMonths === 6
-                      ? "6"
-                      : editedStudent.contractDurationMonths === 12
-                        ? "12"
-                        : "indefinido"
-                  }
-                  onChange={(e) =>
-                    setEditedStudent({
-                      ...editedStudent,
-                      contractDurationMonths:
-                        e.target.value === "6"
-                          ? 6
-                          : e.target.value === "12"
-                            ? 12
-                            : null,
-                    })
-                  }
-                  className={inputClassName()}
-                  disabled={isLoading}
-                >
-                  <option value="6">6 meses</option>
-                  <option value="12">1 ano</option>
-                  <option value="indefinido">Indefinido</option>
-                </select>
-              </FormField>
+              <PricingPlanFields
+                settings={pricingSettings}
+                level={editedStudent.educationLevel ?? ""}
+                onLevelChange={(level) => {
+                  setEditedStudent({
+                    ...editedStudent,
+                    educationLevel: level || null,
+                  });
+                  applySuggestionTo(
+                    level,
+                    durationToValue(editedStudent.contractDurationMonths),
+                    editedStudent.contractStartDate ??
+                      editedStudent.supportStartDate,
+                    setMonthlyPaymentText
+                  );
+                }}
+                durationValue={durationToValue(
+                  editedStudent.contractDurationMonths
+                )}
+                onDurationChange={(value) => {
+                  setEditedStudent({
+                    ...editedStudent,
+                    contractDurationMonths: parseDurationValue(value),
+                  });
+                  applySuggestionTo(
+                    editedStudent.educationLevel ?? "",
+                    value,
+                    editedStudent.contractStartDate ??
+                      editedStudent.supportStartDate,
+                    setMonthlyPaymentText
+                  );
+                }}
+                contractStartDate={
+                  editedStudent.contractStartDate ??
+                  editedStudent.supportStartDate
+                }
+                monthlyCents={parseMoneyInput(monthlyPaymentText)}
+                onApplySuggestion={(suggestion) =>
+                  setMonthlyPaymentText(
+                    formatCentsInput(suggestion.monthlyCents)
+                  )
+                }
+                disabled={isLoading}
+              />
               <FormField name="contractStartDate" label="Início do Contrato">
                 <input
                   type="date"
                   value={editedStudent.contractStartDate ?? editedStudent.supportStartDate}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setEditedStudent({
                       ...editedStudent,
                       contractStartDate: e.target.value,
-                    })
-                  }
+                    });
+                    applySuggestionTo(
+                      editedStudent.educationLevel ?? "",
+                      durationToValue(editedStudent.contractDurationMonths),
+                      e.target.value,
+                      setMonthlyPaymentText
+                    );
+                  }}
                   className={inputClassName()}
                   disabled={isLoading}
                 />
@@ -1250,6 +1514,31 @@ export default function StudentDetailsCard({
                           : "Sem término (indefinido)"
                       }
                     />
+                    {student.pricingPlan && (
+                      <>
+                        <InfoRow
+                          icon={Wallet}
+                          label="Plano contratado"
+                          value={`${student.pricingPlan.semesterName} · ${student.pricingPlan.level} · ${contractDurationLabel(student.pricingPlan.months)}`}
+                        />
+                        <InfoRow
+                          icon={Wallet}
+                          label="Mensalidade do plano"
+                          value={
+                            student.pricingPlan.fromTable
+                              ? `${formatCents(student.pricingPlan.tableMonthlyCents)} (valor da tabela)`
+                              : `${formatCents(student.pricingPlan.chargedMonthlyCents)} (ajuste manual; tabela: ${formatCents(student.pricingPlan.tableMonthlyCents)})`
+                          }
+                        />
+                        {pricingSettings.onTimeDiscountCents > 0 && (
+                          <InfoRow
+                            icon={Wallet}
+                            label="Com desconto de pontualidade"
+                            value={`${formatCents(Math.max(0, student.monthlyPaymentCents - pricingSettings.onTimeDiscountCents))} pagando até o vencimento`}
+                          />
+                        )}
+                      </>
+                    )}
                     {contract.terminationReason && (
                       <InfoRow
                         icon={FileText}
@@ -1291,7 +1580,7 @@ export default function StudentDetailsCard({
                         Editar contrato
                       </button>
                       <button
-                        onClick={() => setContractAction("renew")}
+                        onClick={openRenew}
                         className="flex items-center gap-2 min-h-11 px-4 py-2 border border-blue-600 text-blue-700 rounded-lg hover:bg-blue-50 text-sm"
                       >
                         <Plus className="w-4 h-4" aria-hidden="true" />
@@ -1301,7 +1590,7 @@ export default function StudentDetailsCard({
                       </button>
                       {contract.status !== "rescindido" && (
                         <button
-                          onClick={() => setContractAction("terminate")}
+                          onClick={openTerminate}
                           className="flex items-center gap-2 min-h-11 px-4 py-2 border border-red-300 text-red-700 rounded-lg hover:bg-red-50 text-sm"
                         >
                           <X className="w-4 h-4" aria-hidden="true" />
@@ -1327,27 +1616,72 @@ export default function StudentDetailsCard({
                       <p className="text-sm font-medium text-slate-700">
                         Editar contrato
                       </p>
-                      <FormField name="contractDuration" label="Duração do contrato">
-                        <select
-                          value={contractDuration}
-                          onChange={(e) => setContractDuration(e.target.value)}
-                          className={inputClassName(false, "text-sm")}
+                      <div className="grid md:grid-cols-2 gap-4">
+                        <PricingPlanFields
+                          settings={pricingSettings}
+                          level={contractLevel}
+                          onLevelChange={(level) => {
+                            setContractLevel(level);
+                            applySuggestionTo(
+                              level,
+                              contractDuration,
+                              contractStart || student.contractStartDate,
+                              setContractMonthlyText
+                            );
+                          }}
+                          durationValue={contractDuration}
+                          onDurationChange={(value) => {
+                            setContractDuration(value);
+                            applySuggestionTo(
+                              contractLevel,
+                              value,
+                              contractStart || student.contractStartDate,
+                              setContractMonthlyText
+                            );
+                          }}
+                          contractStartDate={
+                            contractStart || student.contractStartDate
+                          }
+                          monthlyCents={parseMoneyInput(contractMonthlyText)}
+                          onApplySuggestion={(suggestion) =>
+                            setContractMonthlyText(
+                              formatCentsInput(suggestion.monthlyCents)
+                            )
+                          }
                           disabled={isSavingContract}
-                        >
-                          <option value="6">6 meses</option>
-                          <option value="12">1 ano</option>
-                          <option value="indefinido">Indefinido</option>
-                        </select>
-                      </FormField>
-                      <FormField name="contractStart" label="Início do contrato">
-                        <input
-                          type="date"
-                          value={contractStart}
-                          onChange={(e) => setContractStart(e.target.value)}
-                          className={inputClassName(false, "text-sm")}
-                          disabled={isSavingContract}
+                          durationName="contractDuration"
+                          levelName="contractLevel"
                         />
-                      </FormField>
+                        <FormField name="contractStart" label="Início do contrato">
+                          <input
+                            type="date"
+                            value={contractStart}
+                            onChange={(e) => {
+                              setContractStart(e.target.value);
+                              applySuggestionTo(
+                                contractLevel,
+                                contractDuration,
+                                e.target.value,
+                                setContractMonthlyText
+                              );
+                            }}
+                            className={inputClassName(false, "text-sm")}
+                            disabled={isSavingContract}
+                          />
+                        </FormField>
+                        <FormField name="contractMonthly" label="Mensalidade (R$)">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={contractMonthlyText}
+                            onChange={(e) =>
+                              setContractMonthlyText(e.target.value)
+                            }
+                            className={inputClassName(false, "text-sm")}
+                            disabled={isSavingContract}
+                          />
+                        </FormField>
+                      </div>
                       <p className="text-xs text-slate-500">
                         O término é recalculado a partir do início e da
                         duração, reaplicando as renovações registradas.
@@ -1379,18 +1713,53 @@ export default function StudentDetailsCard({
                           ? "Reativar contrato"
                           : "Renovar contrato"}
                       </p>
-                      <FormField name="renewDuration" label="Novo período">
-                        <select
-                          value={renewDuration}
-                          onChange={(e) => setRenewDuration(e.target.value)}
-                          className={inputClassName(false, "text-sm")}
+                      <div className="grid md:grid-cols-2 gap-4">
+                        <PricingPlanFields
+                          settings={pricingSettings}
+                          level={renewLevel}
+                          onLevelChange={(level) => {
+                            setRenewLevel(level);
+                            applySuggestionTo(
+                              level,
+                              renewDuration,
+                              renewalStartDate(),
+                              setRenewMonthlyText
+                            );
+                          }}
+                          durationValue={renewDuration}
+                          onDurationChange={(value) => {
+                            setRenewDuration(value);
+                            applySuggestionTo(
+                              renewLevel,
+                              value,
+                              renewalStartDate(),
+                              setRenewMonthlyText
+                            );
+                          }}
+                          contractStartDate={renewalStartDate()}
+                          monthlyCents={parseMoneyInput(renewMonthlyText)}
+                          onApplySuggestion={(suggestion) =>
+                            setRenewMonthlyText(
+                              formatCentsInput(suggestion.monthlyCents)
+                            )
+                          }
                           disabled={isSavingContract}
-                        >
-                          <option value="6">6 meses</option>
-                          <option value="12">1 ano</option>
-                          <option value="indefinido">Indefinido</option>
-                        </select>
-                      </FormField>
+                          durationName="renewDuration"
+                          levelName="renewLevel"
+                        />
+                        <FormField name="renewMonthly" label="Mensalidade (R$)">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={renewMonthlyText}
+                            onChange={(e) =>
+                              setRenewMonthlyText(e.target.value)
+                            }
+                            className={inputClassName(false, "text-sm")}
+                            disabled={isSavingContract}
+                          />
+                        </FormField>
+                      </div>
                       <p className="text-xs text-slate-500">
                         {contract.status === "rescindido"
                           ? "O contrato volta a valer a partir de hoje, e a cobrança recomeça neste mês."
@@ -1428,11 +1797,58 @@ export default function StudentDetailsCard({
                         <input
                           type="date"
                           value={terminationDate}
-                          onChange={(e) => setTerminationDate(e.target.value)}
+                          onChange={(e) => {
+                            setTerminationDate(e.target.value);
+                            setSettlementDueDate(
+                              defaultSettlementDueDate(e.target.value)
+                            );
+                          }}
                           className={inputClassName(false, "text-sm")}
                           disabled={isSavingContract}
                         />
                       </FormField>
+                      {(() => {
+                        const settlement = terminationSettlement();
+                        if (!settlement) return null;
+                        return (
+                          <div className="rounded-lg bg-white border border-red-200 p-3 space-y-2">
+                            <p className="text-sm font-medium text-slate-700">
+                              Recálculo do cancelamento antecipado
+                            </p>
+                            <p className="text-sm text-slate-600">
+                              {settlement.usedMonths} de{" "}
+                              {settlement.contractedMonths} meses utilizados.
+                              Pela tabela, {settlement.usedMonths}{" "}
+                              {settlement.usedMonths === 1 ? "mês custa" : "meses custam"}{" "}
+                              {formatCents(settlement.usedMonthlyCents)}/mês; o
+                              contrato cobrou{" "}
+                              {formatCents(settlement.chargedMonthlyCents)}/mês.
+                              Diferença de{" "}
+                              {formatCents(settlement.monthlyDifferenceCents)} ×{" "}
+                              {settlement.usedMonths} ={" "}
+                              <strong className="text-slate-800">
+                                {formatCents(settlement.amountCents)}
+                              </strong>
+                              , gerada como cobrança &ldquo;Acerto de rescisão&rdquo; no
+                              financeiro.
+                            </p>
+                            <FormField
+                              name="settlementDueDate"
+                              label="Vencimento do acerto"
+                            >
+                              <input
+                                type="date"
+                                value={settlementDueDate}
+                                onChange={(e) =>
+                                  setSettlementDueDate(e.target.value)
+                                }
+                                className={inputClassName(false, "text-sm")}
+                                disabled={isSavingContract}
+                              />
+                            </FormField>
+                          </div>
+                        );
+                      })()}
                       <FormField name="terminationReason" label="Motivo (opcional)">
                         <input
                           type="text"
@@ -1457,7 +1873,7 @@ export default function StudentDetailsCard({
                           Cancelar
                         </button>
                         <SubmitButton
-                          onClick={handleTerminateContract}
+                          onClick={() => void handleTerminateContract()}
                           loading={isSavingContract}
                           loadingLabel="Rescindindo..."
                           variant="danger"

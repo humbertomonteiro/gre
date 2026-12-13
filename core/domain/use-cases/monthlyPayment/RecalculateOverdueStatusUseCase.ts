@@ -38,7 +38,13 @@ export class RecalculateOverdueStatusUseCase {
         const student = studentsById?.get(payment.studentId);
         if (student) {
           if (!student.hasStartedByMonth(payment.month, payment.year)) continue;
-          if (!student.isMonthInContract(payment.month, payment.year)) continue;
+          // O acerto de rescisão é devido mesmo fora do período do
+          // contrato; as mensalidades seguem a interseção.
+          if (
+            !payment.isSettlementCharge &&
+            !student.isMonthInContract(payment.month, payment.year)
+          )
+            continue;
           if (compareCivilDates(payment.dueDate, student.supportStartDate) < 0)
             continue;
         }

@@ -8,6 +8,7 @@ import type {
   UserProps,
 } from "../../types/entities";
 import { PRIVACY_POLICY_VERSION } from "./privacyPolicy";
+import type { PricingSettings } from "../pricing/pricing";
 
 /**
  * Exportação de dados (LGPD, art. 18 — acesso e portabilidade).
@@ -29,6 +30,7 @@ export interface AccountExport {
   versaoPoliticaPrivacidade: string;
   perfil: UserProps;
   escola: SchoolSettings | null;
+  tabelasDePrecos: PricingSettings | null;
   alunos: StudentProps[];
   turmas: ClassProps[];
   transacoes: TransactionProps[];
@@ -59,6 +61,7 @@ export function buildStudentExport(input: {
 export function buildAccountExport(input: {
   profile: UserProps;
   schoolSettings?: SchoolSettings | null;
+  pricingSettings?: PricingSettings | null;
   students: StudentProps[];
   classes: ClassProps[];
   transactions: TransactionProps[];
@@ -71,6 +74,7 @@ export function buildAccountExport(input: {
     versaoPoliticaPrivacidade: PRIVACY_POLICY_VERSION,
     perfil: input.profile,
     escola: input.schoolSettings ?? null,
+    tabelasDePrecos: input.pricingSettings ?? null,
     alunos: input.students,
     turmas: input.classes,
     transacoes: input.transactions,

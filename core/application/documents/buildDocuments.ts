@@ -52,6 +52,11 @@ import { StudentProps } from "../../types/entities/studentTypes";
 import { SchoolSettings } from "../../types/entities/schoolSettingsTypes";
 import { MonthlyPaymentProps } from "../../types/entities/monthlyPaymentTypes";
 import { MonthlyPayment } from "../../domain/entities/MonthlyPayment";
+import {
+  PricingSettings,
+  calculateTerminationSettlement,
+  normalizePricingPlan,
+} from "../pricing/pricing";
 
 export interface DocumentContext {
   student: StudentProps;
@@ -59,6 +64,8 @@ export interface DocumentContext {
   school: SchoolSettings | null;
   payments: MonthlyPaymentProps[];
   lateFeeRule?: LateFeeRule | null;
+  /** Tabelas de preços/cláusulas configuradas (null = lacunas). */
+  pricing?: PricingSettings | null;
   today: CivilDate;
 }
 
@@ -89,6 +96,7 @@ export function openPayments(
         payment.status !== "paid" &&
         compareCivilDates(payment.dueDate, today) <= 0 &&
         (!student ||
+          payment.kind === "acerto-rescisao" ||
           (!isMonthBeforeStart(student.supportStartDate, payment.month, payment.year) &&
             isMonthInContract(
               student,
@@ -298,7 +306,9 @@ function openPaymentsTable(
     const { feeCents, dueCents } = feeAndDue(payment, ctx);
     totalCents += dueCents;
     const base = [
-      capitalize(competenceLabel(payment.month, payment.year)),
+      payment.kind === "acerto-rescisao"
+        ? "Acerto de rescisão"
+        : capitalize(competenceLabel(payment.month, payment.year)),
       dateShort(payment.dueDate),
     ];
     return withFee
@@ -317,6 +327,76 @@ function openPaymentsTable(
     rows,
     total: { label: "Total em aberto", value: formatCents(totalCents) },
   };
+}
+
+// ── Plano de preços contratado ─────────────────────────────────────────────
+
+/** Seção com o plano de preços contratado (tabela) do aluno. */
+function pricingPlanSection(ctx: DocumentContext): DocumentSection | null {
+  const plan = normalizePricingPlan(ctx.student.pricingPlan);
+  if (!plan) return null;
+  const discountCents = ctx.pricing?.onTimeDiscountCents;
+  const withDiscount =
+    discountCents !== undefined && discountCents > 0
+      ? plan.chargedMonthlyCents - Math.min(discountCents, plan.chargedMonthlyCents)
+      : null;
+  return {
+    heading: "Plano contratado",
+    fields: [
+      { label: "Semestre", value: plan.semesterName },
+      { label: "Nível", value: plan.level },
+      { label: "Duração do plano", value: `${plan.months} ${plan.months === 1 ? "mês" : "meses"}` },
+      { label: "Mensalidade do plano", value: formatCents(plan.chargedMonthlyCents) },
+      ...(withDiscount !== null
+        ? [
+            {
+              label: "Valor com desconto de pontualidade",
+              value: `${formatCents(withDiscount)} (pagamento até o vencimento)`,
+            },
+          ]
+        : []),
+      ...(plan.fromTable
+        ? []
+        : [
+            {
+              label: "Observação",
+              value: `Mensalidade ajustada em relação à tabela (${formatCents(plan.tableMonthlyCents)}).`,
+            },
+          ]),
+    ],
+    table: {
+      headers: ["Duração", "Mensalidade", "Pagamento em dia"],
+      rows: plan.tiers.map((tierRow) => [
+        `${tierRow.months} ${tierRow.months === 1 ? "mês" : "meses"}`,
+        formatCents(tierRow.monthlyCents),
+        discountCents !== undefined && discountCents > 0
+          ? formatCents(
+              tierRow.monthlyCents -
+                Math.min(discountCents, tierRow.monthlyCents)
+            )
+          : GAP,
+      ]),
+    },
+  };
+}
+
+/** Seções das cláusulas editáveis configuradas pela escola. */
+function contractClausesSections(ctx: DocumentContext): DocumentSection[] {
+  if (!ctx.pricing) {
+    return [
+      {
+        heading: "Regras comerciais",
+        paragraphs: [GAP],
+      },
+    ];
+  }
+  return ctx.pricing.contractClauses.map((clause) => ({
+    heading: clause.title,
+    paragraphs: clause.body
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+  }));
 }
 
 // ── 1. Contrato ───────────────────────────────────────────────────────────
@@ -380,12 +460,22 @@ function buildContrato(ctx: DocumentContext): DocumentModel {
       fields: [
         { label: "Mensalidade", value: moneyAndWords(student.monthlyPaymentCents) },
         { label: "Dia de vencimento", value: `Dia ${student.paymentDay} de cada mês` },
+        ...(ctx.pricing && ctx.pricing.onTimeDiscountCents > 0
+          ? [
+              {
+                label: "Desconto de pontualidade",
+                value: `${formatCents(ctx.pricing.onTimeDiscountCents)} para pagamentos até o vencimento`,
+              },
+            ]
+          : []),
       ],
       paragraphs: [
         "A mensalidade é devida por competência mensal, durante todo o período de vigência do contrato.",
         lateFeeClause(ctx.lateFeeRule),
       ],
     },
+    ...(pricingPlanSection(ctx) ? [pricingPlanSection(ctx)!] : []),
+    ...contractClausesSections(ctx),
     {
       heading: "5. Das obrigações da CONTRATADA",
       items: [
@@ -407,7 +497,7 @@ function buildContrato(ctx: DocumentContext): DocumentModel {
     {
       heading: "7. Da rescisão",
       paragraphs: [
-        "O presente contrato poderá ser rescindido por qualquer das partes, mediante aviso prévio mínimo de 15 (quinze) dias. A rescisão não exonera o CONTRATANTE do pagamento das mensalidades referentes às competências até o mês da rescisão, inclusive, bem como de eventuais valores pendentes.",
+        "O presente contrato poderá ser rescindido por qualquer das partes, mediante aviso prévio mínimo de 15 (quinze) dias. A rescisão não exonera o CONTRATANTE do pagamento das mensalidades referentes às competências até o mês da rescisão, inclusive, bem como de eventuais valores pendentes. No cancelamento antecipado, o período efetivamente utilizado será recalculado conforme a tabela do plano contratado, e a diferença apurada será cobrada como acerto de rescisão.",
       ],
     },
     {
@@ -475,6 +565,17 @@ function buildMatricula(ctx: DocumentContext): DocumentModel {
         { label: "Situação do contrato", value: contractStatusLabel(info.status) },
         { label: "Mensalidade", value: formatCents(student.monthlyPaymentCents) },
         { label: "Dia de vencimento", value: `Dia ${student.paymentDay} de cada mês` },
+        ...(normalizePricingPlan(student.pricingPlan)
+          ? [
+              {
+                label: "Plano contratado",
+                value: `${normalizePricingPlan(student.pricingPlan)!.semesterName} · ${normalizePricingPlan(student.pricingPlan)!.level} · ${normalizePricingPlan(student.pricingPlan)!.months} ${normalizePricingPlan(student.pricingPlan)!.months === 1 ? "mês" : "meses"}`,
+              },
+            ]
+          : []),
+        ...(student.educationLevel
+          ? [{ label: "Nível de ensino", value: student.educationLevel }]
+          : []),
       ],
     },
     {
@@ -818,6 +919,19 @@ function buildRescisao(
           ],
         };
 
+  const settlement = calculateTerminationSettlement({
+    plan: normalizePricingPlan(student.pricingPlan),
+    contractStartDate: info.startDate,
+    contractEndDate: info.endDate,
+    terminatedAt: terminationDate,
+    chargedMonthlyCents: student.monthlyPaymentCents,
+  });
+  const settlementCharge = ctx.payments.find(
+    (payment) =>
+      payment.kind === "acerto-rescisao" &&
+      payment.settlement?.terminationDate === terminationDate
+  );
+
   const sections: DocumentSection[] = [
     partiesSections(ctx),
     {
@@ -831,6 +945,50 @@ function buildRescisao(
         `Pelo presente termo, fica rescindido o contrato de prestação de serviços educacionais referente ao(à) aluno(a) ${fill(student.name)}, a partir da data acima indicada.`,
       ],
     },
+    ...(settlement
+      ? [
+          {
+            heading: "Recálculo do período utilizado (acerto de rescisão)",
+            paragraphs: [
+              "Conforme as regras comerciais do plano contratado, o cancelamento antecipado recalcula o período efetivamente utilizado pela tabela de preços:",
+            ],
+            table: {
+              headers: ["Item", "Valor"],
+              rows: [
+                ["Período contratado", `${settlement.contractedMonths} ${settlement.contractedMonths === 1 ? "mês" : "meses"}`],
+                ["Período utilizado", `${settlement.usedMonths} ${settlement.usedMonths === 1 ? "mês" : "meses"}`],
+                ["Mensalidade cobrada no contrato", formatCents(settlement.chargedMonthlyCents)],
+                ["Mensalidade do período utilizado (tabela)", formatCents(settlement.usedMonthlyCents)],
+                ["Diferença mensal", formatCents(settlement.monthlyDifferenceCents)],
+              ],
+              total: {
+                label: `Acerto (${settlement.usedMonths} × ${formatCents(settlement.monthlyDifferenceCents)})`,
+                value: formatCents(settlement.amountCents),
+              },
+            },
+            fields: settlementCharge
+              ? [
+                  {
+                    label: "Vencimento do acerto",
+                    value: dateShort(settlementCharge.dueDate),
+                  },
+                  {
+                    label: "Situação do acerto",
+                    value:
+                      settlementCharge.status === "paid"
+                        ? "Pago"
+                        : "Em aberto",
+                  },
+                ]
+              : [
+                  {
+                    label: "Vencimento do acerto",
+                    value: GAP,
+                  },
+                ],
+          } satisfies DocumentSection,
+        ]
+      : []),
     financialSection,
     {
       heading: "Efeitos",
@@ -876,17 +1034,35 @@ function buildRecibo(
     ];
   } else {
     const paidCents = selected.paidValueCents ?? selected.expectedValueCents;
+    const isSettlement = selected.kind === "acerto-rescisao";
+    const reference = isSettlement
+      ? "ao acerto de rescisão do contrato de reforço escolar"
+      : `à mensalidade de ${competenceLabel(selected.month, selected.year)} do contrato de reforço escolar`;
     sections = [
       {
         heading: "Recebimento",
         paragraphs: [
-          `Recebemos de ${fill(student.guardianName)}, responsável pelo(a) aluno(a) ${fill(student.name)}, a importância de ${moneyAndWords(paidCents)}, referente à mensalidade de ${competenceLabel(selected.month, selected.year)} do contrato de reforço escolar.`,
+          `Recebemos de ${fill(student.guardianName)}, responsável pelo(a) aluno(a) ${fill(student.name)}, a importância de ${moneyAndWords(paidCents)}, referente ${reference}.`,
         ],
         fields: [
           {
             label: "Competência",
-            value: capitalize(competenceLabel(selected.month, selected.year)),
+            value: isSettlement
+              ? "Acerto de rescisão"
+              : capitalize(competenceLabel(selected.month, selected.year)),
           },
+          ...(selected.discountCents && selected.discountCents > 0
+            ? [
+                {
+                  label: "Mensalidade",
+                  value: formatCents(selected.expectedValueCents),
+                },
+                {
+                  label: "Desconto de pontualidade",
+                  value: `− ${formatCents(selected.discountCents)}`,
+                },
+              ]
+            : []),
           { label: "Valor recebido", value: formatCents(paidCents) },
           {
             label: "Valor por extenso",
@@ -905,7 +1081,9 @@ function buildRecibo(
       },
       {
         paragraphs: [
-          "Damos plena e geral quitação da mensalidade referente à competência acima indicada.",
+          isSettlement
+            ? "Damos plena e geral quitação do acerto de rescisão acima indicado."
+            : "Damos plena e geral quitação da mensalidade referente à competência acima indicada.",
         ],
       },
     ];

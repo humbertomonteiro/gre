@@ -6,6 +6,7 @@ import { useUser } from "@/app/contexts/UserContext";
 import { useSchoolSettings } from "@/app/contexts/SchoolSettingsContext";
 import FormField, { inputClassName } from "@/app/components/ui/FormField";
 import SubmitButton from "@/app/components/ui/SubmitButton";
+import PricingSettingsEditor from "@/app/components/PricingSettingsEditor";
 import { useToast } from "@/app/components/feedback/Toast";
 import {
   FieldErrors,
@@ -316,6 +317,8 @@ export default function EscolaPage() {
               Salvar dados da escola
             </SubmitButton>
           </form>
+
+          <PricingSettingsEditor />
         </>
       )}
     </div>
