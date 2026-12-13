@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { AppError } from "@/core/errors";
-import { getAdminAuth } from "@/core/infra/firebase-admin/auth";
+import { verifyFirebaseIdToken } from "@/core/infra/firebase-admin/verifyIdToken";
 import { PORTAL_SESSION_COOKIE } from "@/core/application/portal/portalTypes";
 import { makePortalService } from "@/core/main/factories/portal/makePortalService";
 import type { PortalSessionContext } from "@/core/application/portal/portalService";
@@ -77,7 +77,7 @@ export async function requireOwner(
     };
   }
   try {
-    const decoded = await getAdminAuth().verifyIdToken(idToken);
+    const decoded = await verifyFirebaseIdToken(idToken);
     return { ownerId: decoded.uid };
   } catch {
     return {

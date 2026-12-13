@@ -1,11 +1,13 @@
 import { cert, getApps, initializeApp, App } from "firebase-admin/app";
 import { Firestore, getFirestore } from "firebase-admin/firestore";
 
-// Nota: `firebase-admin/auth` NÃO é importado aqui de propósito —
-// ele arrasta dependências ESM (jwks-rsa/jose) que quebram o Jest
-// (CommonJS) de qualquer teste que importe um repositório Admin.
-// O Auth do Admin SDK vive em `./auth.ts`, importado só pelas rotas
-// que verificam ID tokens.
+// Nota: o `firebase-admin/auth` NÃO é usado neste projeto — ele
+// arrasta jwks-rsa 4 → jose 6 (ESM puro) e quebra com
+// ERR_REQUIRE_ESM no runtime da Vercel (500 nas rotas de API). A
+// verificação de ID tokens e a exclusão de usuários vivem em
+// `./verifyIdToken.ts` e `./identityToolkit.ts`, só com
+// `node:crypto` e `fetch`. Um teste de regressão garante que
+// nenhum arquivo volte a importar `firebase-admin/auth`.
 
 // O Admin SDK ignora as regras do Firestore por natureza: este módulo
 // só pode rodar no servidor (rota de cron). A trava abaixo impede um
