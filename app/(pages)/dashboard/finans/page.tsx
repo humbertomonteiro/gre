@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,12 +8,26 @@ import {
   AlertCircle,
   DollarSign,
   TrendingUp,
+  Users,
   X,
-  Save,
   Pencil,
 } from "lucide-react";
 import { useMonthlyPayment, StudentPaymentView } from "@/app/contexts/MonthlyPaymentContext";
+import { useStudent } from "@/app/contexts/StudentsContext";
 import { ComputedStatus, STATUS_CONFIG } from "@/app/components/paymentStatusConfig";
+import Modal from "@/app/components/ui/Modal";
+import FormField, { inputClassName, inputWithIconClassName } from "@/app/components/ui/FormField";
+import SubmitButton from "@/app/components/ui/SubmitButton";
+import { RowsSkeleton } from "@/app/components/feedback/Skeleton";
+import ErrorState from "@/app/components/feedback/ErrorState";
+import EmptyState from "@/app/components/feedback/EmptyState";
+import { useToast } from "@/app/components/feedback/Toast";
+import {
+  FieldErrors,
+  PAYMENT_FORM_ORDER,
+  focusFirstFieldError,
+  validatePaymentForm,
+} from "@/app/lib/fieldErrors";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -34,6 +48,7 @@ interface PaymentModalProps {
 }
 
 function PaymentModal({ item, onClose }: PaymentModalProps) {
+  const toast = useToast();
   const { registerPayment, updatePayment } = useMonthlyPayment();
   const { student, payment, expectedValue, computedStatus, amountDue, daysLate } = item;
 
@@ -49,17 +64,30 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
   );
   const [notes, setNotes] = useState(payment?.notes ?? "");
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const formRef = useRef<HTMLFormElement>(null);
 
-  const handleSave = async () => {
-    const val = parseFloat(paidValue);
-    if (isNaN(val) || val <= 0) {
-      setError("Informe um valor válido maior que zero.");
+  const clearError = (field: string) =>
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+
+    const val = parseFloat(paidValue.replace(",", "."));
+    const errors = validatePaymentForm({ paidValue, paidAt });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstFieldError(errors, PAYMENT_FORM_ORDER, formRef.current ?? document);
       return;
     }
-    setIsLoading(true);
-    setError("");
 
+    setIsLoading(true);
     let result: { error?: string };
 
     if (isEdit && payment) {
@@ -75,34 +103,36 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
 
     setIsLoading(false);
     if (result.error) {
-      setError(result.error);
+      toast.error(result.error);
     } else {
+      toast.success(isEdit ? "Pagamento atualizado." : "Pagamento registrado.");
       onClose();
     }
   };
 
-  const diff = parseFloat(paidValue) - expectedValue;
+  const diff = parseFloat(paidValue.replace(",", ".")) - expectedValue;
   const hasDiff = !isNaN(diff) && Math.abs(diff) > 0.01;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-slate-100">
-          <div>
-            <h2 className="text-base font-bold text-slate-800">
-              {isEdit ? "Editar Pagamento" : "Registrar Pagamento"}
-            </h2>
-            <p className="text-sm text-slate-500 mt-0.5">{student.name}</p>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 hover:bg-slate-100 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-slate-500" />
-          </button>
+    <Modal titleId="payment-modal-title" onClose={onClose}>
+      {/* Header */}
+      <div className="flex items-center justify-between p-6 border-b border-slate-100">
+        <div>
+          <h2 id="payment-modal-title" className="text-base font-bold text-slate-800">
+            {isEdit ? "Editar Pagamento" : "Registrar Pagamento"}
+          </h2>
+          <p className="text-sm text-slate-500 mt-0.5">{student.name}</p>
         </div>
+        <button
+          onClick={onClose}
+          aria-label="Fechar"
+          className="flex items-center justify-center min-w-11 min-h-11 hover:bg-slate-100 rounded-lg transition-colors"
+        >
+          <X className="w-5 h-5 text-slate-500" aria-hidden="true" />
+        </button>
+      </div>
 
+      <form ref={formRef} onSubmit={handleSave} noValidate>
         {/* Body */}
         <div className="p-6 space-y-4">
           {/* Info read-only */}
@@ -131,12 +161,14 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
           )}
 
           {/* Valor pago */}
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
-              Valor pago <span className="text-red-500">*</span>
-            </label>
+          <FormField
+            name="paidValue"
+            label="Valor pago"
+            required
+            error={fieldErrors.paidValue}
+          >
             <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm font-medium">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm font-medium" aria-hidden="true">
                 R$
               </span>
               <input
@@ -144,73 +176,70 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
                 step="0.01"
                 min="0"
                 value={paidValue}
-                onChange={(e) => { setPaidValue(e.target.value); setError(""); }}
-                className="w-full pl-9 pr-4 py-2.5 border border-slate-200 rounded-xl text-gray-700 focus:ring-2 focus:ring-blue-400 focus:border-blue-400"
+                onChange={(e) => { setPaidValue(e.target.value); clearError("paidValue"); }}
+                className={inputWithIconClassName(Boolean(fieldErrors.paidValue), "text-gray-700")}
+                disabled={isLoading}
               />
             </div>
             {hasDiff && (
-              <p className={`text-xs mt-1 font-medium ${diff > 0 ? "text-amber-600" : "text-green-600"}`}>
+              <p className={`text-xs mt-1 font-medium ${diff > 0 ? "text-amber-700" : "text-green-700"}`}>
                 {diff > 0
                   ? `+ ${currency(diff)} acima da mensalidade (juros/multa)`
                   : `${currency(Math.abs(diff))} de desconto aplicado`}
               </p>
             )}
-          </div>
+          </FormField>
 
           {/* Data do pagamento */}
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
-              Data do pagamento
-            </label>
+          <FormField
+            name="paidAt"
+            label="Data do pagamento"
+            required
+            error={fieldErrors.paidAt}
+          >
             <input
               type="date"
               value={paidAt}
-              onChange={(e) => setPaidAt(e.target.value)}
-              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-gray-700 focus:ring-2 focus:ring-blue-400 focus:border-blue-400"
+              onChange={(e) => { setPaidAt(e.target.value); clearError("paidAt"); }}
+              className={inputClassName(Boolean(fieldErrors.paidAt), "text-gray-700")}
+              disabled={isLoading}
             />
-          </div>
+          </FormField>
 
           {/* Observação */}
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
-              Observação
-            </label>
+          <FormField name="notes" label="Observação">
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Ex: R$10,00 de juros por atraso, desconto combinado…"
-              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-gray-700 text-sm resize-none focus:ring-2 focus:ring-blue-400 focus:border-blue-400"
+              className={inputClassName(false, "text-gray-700 text-sm resize-none")}
+              disabled={isLoading}
             />
-          </div>
-
-          {error && (
-            <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-              {error}
-            </p>
-          )}
+          </FormField>
         </div>
 
         {/* Footer */}
         <div className="flex gap-3 p-6 pt-0">
           <button
+            type="button"
             onClick={onClose}
             disabled={isLoading}
-            className="flex-1 py-2.5 border border-slate-200 rounded-xl text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
+            className="flex-1 min-h-11 py-2.5 border border-slate-500 rounded-xl text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
           >
             Cancelar
           </button>
-          <button
-            onClick={handleSave}
-            disabled={isLoading}
-            className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
+          <SubmitButton
+            type="submit"
+            loading={isLoading}
+            loadingLabel="Salvando…"
+            className="flex-1"
           >
-            <Save className="w-4 h-4" />
-            {isLoading ? "Salvando…" : "Salvar"}
-          </button>
+            Salvar
+          </SubmitButton>
         </div>
-      </div>
-    </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -232,7 +261,7 @@ function PaymentRow({
     <div className="flex items-center gap-4 p-4 rounded-xl hover:bg-slate-50 transition-colors group">
       {/* Avatar */}
       <div className="w-9 h-9 rounded-xl bg-blue-100 flex items-center justify-center shrink-0">
-        <span className="text-xs font-bold text-blue-700">
+        <span className="text-xs font-bold text-blue-700" aria-hidden="true">
           {student.name.split(" ").slice(0, 2).map((n) => n[0]).join("")}
         </span>
       </div>
@@ -240,12 +269,12 @@ function PaymentRow({
       {/* Nome + série */}
       <div className="flex-1 min-w-0">
         <p className="text-sm font-semibold text-slate-800 truncate">{student.name}</p>
-        <p className="text-xs text-slate-400 truncate">{student.grade}</p>
+        <p className="text-xs text-slate-500 truncate">{student.grade}</p>
       </div>
 
       {/* Vencimento */}
       <div className="hidden sm:block text-center w-20 shrink-0">
-        <p className="text-xs text-slate-400">Vencimento</p>
+        <p className="text-xs text-slate-500">Vencimento</p>
         <p className="text-sm font-medium text-slate-700">
           {dueDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}
         </p>
@@ -253,15 +282,15 @@ function PaymentRow({
 
       {/* Valores */}
       <div className="hidden md:block text-right w-28 shrink-0">
-        <p className="text-xs text-slate-400">Esperado</p>
+        <p className="text-xs text-slate-500">Esperado</p>
         <p className="text-sm font-medium text-slate-700">{currency(expectedValue)}</p>
         {payment?.paidValue !== undefined && payment.paidValue !== expectedValue && (
-          <p className={`text-xs font-semibold ${payment.paidValue > expectedValue ? "text-amber-600" : "text-green-600"}`}>
+          <p className={`text-xs font-semibold ${payment.paidValue > expectedValue ? "text-amber-700" : "text-green-700"}`}>
             Pago: {currency(payment.paidValue)}
           </p>
         )}
         {computedStatus === "overdue" && (
-          <p className="text-xs font-semibold text-red-600">
+          <p className="text-xs font-semibold text-red-700">
             {daysLate}d atraso · {currency(amountDue)}
           </p>
         )}
@@ -280,17 +309,18 @@ function PaymentRow({
         {computedStatus === "paid" ? (
           <button
             onClick={onEdit}
+            aria-label={`Editar pagamento de ${student.name}`}
             title="Editar pagamento"
-            className="p-2 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition-colors opacity-0 group-hover:opacity-100"
+            className="flex items-center justify-center min-w-11 min-h-11 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"
           >
-            <Pencil className="w-4 h-4" />
+            <Pencil className="w-4 h-4" aria-hidden="true" />
           </button>
         ) : computedStatus !== "future" ? (
           <button
             onClick={onRegister}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700 transition-colors"
+            className="flex items-center gap-1.5 min-h-11 px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700 transition-colors"
           >
-            <DollarSign className="w-3.5 h-3.5" />
+            <DollarSign className="w-3.5 h-3.5" aria-hidden="true" />
             Registrar
           </button>
         ) : null}
@@ -310,12 +340,38 @@ export default function FinancePage() {
     goToPrevMonth,
     goToNextMonth,
     monthView,
-    isLoading,
+    isLoading: paymentsLoading,
+    loadError: paymentsError,
+    reload: reloadPayments,
     overdueCount,
   } = useMonthlyPayment();
+  const {
+    students,
+    isLoading: studentsLoading,
+    loadError: studentsError,
+    refresh: refreshStudents,
+  } = useStudent();
 
   const [filter, setFilter] = useState<FilterStatus>("all");
   const [modalItem, setModalItem] = useState<StudentPaymentView | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+
+  const isLoading = paymentsLoading || studentsLoading;
+  const loadError = paymentsError || studentsError;
+
+  // Encerra o estado "tentando novamente" quando o carregamento termina
+  // (ajuste durante a renderização, sem setState em efeito).
+  const [prevLoading, setPrevLoading] = useState(isLoading);
+  if (isLoading !== prevLoading) {
+    setPrevLoading(isLoading);
+    if (!isLoading) setIsRetrying(false);
+  }
+
+  const handleRetry = () => {
+    setIsRetrying(true);
+    void refreshStudents();
+    void reloadPayments();
+  };
 
   // ── stats ────────────────────────────────────────────────────────────────
   const totalEsperado = monthView.reduce((s, v) => s + v.expectedValue, 0);
@@ -365,128 +421,175 @@ export default function FinancePage() {
           <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl p-1">
             <button
               onClick={goToPrevMonth}
-              className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
+              aria-label="Mês anterior"
+              className="flex items-center justify-center min-w-11 min-h-11 hover:bg-slate-100 rounded-lg transition-colors"
             >
-              <ChevronLeft className="w-4 h-4 text-slate-600" />
+              <ChevronLeft className="w-4 h-4 text-slate-600" aria-hidden="true" />
             </button>
-            <span className="px-4 text-sm font-semibold text-slate-800 min-w-[140px] text-center">
+            <span
+              className="px-4 text-sm font-semibold text-slate-800 min-w-[140px] text-center"
+              aria-live="polite"
+            >
               {MONTHS[viewMonth - 1]} {viewYear}
             </span>
             <button
               onClick={goToNextMonth}
-              className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
+              aria-label="Mês seguinte"
+              className="flex items-center justify-center min-w-11 min-h-11 hover:bg-slate-100 rounded-lg transition-colors"
             >
-              <ChevronRight className="w-4 h-4 text-slate-600" />
+              <ChevronRight className="w-4 h-4 text-slate-600" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        {/* ── Alerta de atrasados ── */}
-        {overdueCount > 0 && (
-          <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
-            <AlertCircle className="w-5 h-5 text-red-500 shrink-0" />
-            <p className="text-sm text-red-700 font-medium">
-              {overdueCount} {overdueCount === 1 ? "aluno está" : "alunos estão"} com pagamento em atraso este mês.
-            </p>
-          </div>
-        )}
-
-        {/* ── Cards de resumo ── */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[
-            { label: "Total esperado", value: totalEsperado, color: "text-slate-800", bg: "bg-white", border: "border-slate-200" },
-            { label: "Recebido",       value: totalRecebido, color: "text-green-700", bg: "bg-green-50",  border: "border-green-100" },
-            { label: "Pendente",       value: totalPendente, color: "text-amber-700", bg: "bg-amber-50",  border: "border-amber-100" },
-            { label: "Atrasado",       value: totalAtrasado, color: "text-red-700",   bg: "bg-red-50",    border: "border-red-100"   },
-          ].map((card) => (
-            <div
-              key={card.label}
-              className={`${card.bg} border ${card.border} rounded-2xl p-4`}
-            >
-              <p className="text-xs text-slate-500 font-medium mb-1">{card.label}</p>
-              <p className={`text-xl font-bold ${card.color}`}>
-                {currency(card.value)}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        {/* ── Barra de progresso ── */}
-        {totalEsperado > 0 && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-5">
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-blue-500" />
-                <span className="text-sm font-semibold text-slate-700">
-                  Progresso do mês
-                </span>
+        {loadError && !isLoading ? (
+          <ErrorState
+            title="Não foi possível carregar o financeiro"
+            message={loadError}
+            onRetry={handleRetry}
+            retrying={isRetrying}
+          />
+        ) : (
+          <>
+            {/* ── Alerta de atrasados ── */}
+            {overdueCount > 0 && (
+              <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+                <AlertCircle className="w-5 h-5 text-red-500 shrink-0" aria-hidden="true" />
+                <p className="text-sm text-red-700 font-medium">
+                  {overdueCount} {overdueCount === 1 ? "aluno está" : "alunos estão"} com pagamento em atraso este mês.
+                </p>
               </div>
-              <span className="text-sm font-bold text-slate-800">
-                {pctRecebido}%
-              </span>
-            </div>
-            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full rounded-full bg-linear-to-r from-blue-500 to-green-500 transition-all duration-700"
-                style={{ width: `${pctRecebido}%` }}
-              />
-            </div>
-            <div className="flex justify-between mt-2 text-xs text-slate-400">
-              <span>{currency(totalRecebido)} recebido</span>
-              <span>{currency(totalEsperado)} esperado</span>
-            </div>
-          </div>
-        )}
+            )}
 
-        {/* ── Lista de alunos ── */}
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          {/* Filtros */}
-          <div className="flex items-center gap-1 p-4 border-b border-slate-100 overflow-x-auto">
-            {FILTERS.map((f) => (
-              <button
-                key={f.key}
-                onClick={() => setFilter(f.key)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                  filter === f.key
-                    ? "bg-blue-600 text-white"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                {f.label}
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                    filter === f.key ? "bg-blue-500 text-white" : "bg-slate-100 text-slate-500"
-                  }`}
+            {/* ── Cards de resumo ── */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {[
+                { label: "Total esperado", value: totalEsperado, color: "text-slate-800", bg: "bg-white", border: "border-slate-200" },
+                { label: "Recebido",       value: totalRecebido, color: "text-green-700", bg: "bg-green-50",  border: "border-green-100" },
+                { label: "Pendente",       value: totalPendente, color: "text-amber-700", bg: "bg-amber-50",  border: "border-amber-100" },
+                { label: "Atrasado",       value: totalAtrasado, color: "text-red-700",   bg: "bg-red-50",    border: "border-red-100"   },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className={`${card.bg} border ${card.border} rounded-2xl p-4`}
                 >
-                  {f.count}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          {/* Linhas */}
-          {isLoading ? (
-            <div className="flex items-center justify-center py-16 text-slate-400 text-sm">
-              Carregando…
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 text-slate-400">
-              <CheckCircle className="w-10 h-10 text-slate-300 mb-2" />
-              <p className="text-sm">Nenhum aluno nesta categoria.</p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-50 px-2 py-2">
-              {filtered.map((item) => (
-                <PaymentRow
-                  key={item.student.id}
-                  item={item}
-                  onRegister={() => setModalItem(item)}
-                  onEdit={() => setModalItem(item)}
-                />
+                  <p className="text-xs text-slate-600 font-medium mb-1">{card.label}</p>
+                  <p className={`text-xl font-bold ${card.color}`}>
+                    {currency(card.value)}
+                  </p>
+                </div>
               ))}
             </div>
-          )}
-        </div>
+
+            {/* ── Barra de progresso ── */}
+            {totalEsperado > 0 && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-blue-600" aria-hidden="true" />
+                    <span className="text-sm font-semibold text-slate-700">
+                      Progresso do mês
+                    </span>
+                  </div>
+                  <span className="text-sm font-bold text-slate-800">
+                    {pctRecebido}%
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Progresso de recebimento do mês"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={pctRecebido}
+                  className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden"
+                >
+                  <div
+                    className="h-full rounded-full bg-linear-to-r from-blue-500 to-green-500 transition-all duration-700"
+                    style={{ width: `${pctRecebido}%` }}
+                  />
+                </div>
+                <div className="flex justify-between mt-2 text-xs text-slate-600">
+                  <span>{currency(totalRecebido)} recebido</span>
+                  <span>{currency(totalEsperado)} esperado</span>
+                </div>
+              </div>
+            )}
+
+            {/* ── Lista de alunos ── */}
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+              {/* Filtros */}
+              <div
+                className="flex items-center gap-1 p-4 border-b border-slate-100 overflow-x-auto"
+                role="group"
+                aria-label="Filtrar por status"
+              >
+                {FILTERS.map((f) => (
+                  <button
+                    key={f.key}
+                    onClick={() => setFilter(f.key)}
+                    aria-pressed={filter === f.key}
+                    className={`flex items-center gap-1.5 min-h-11 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                      filter === f.key
+                        ? "bg-blue-600 text-white"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {f.label}
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        filter === f.key ? "bg-blue-500 text-white" : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {f.count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Linhas */}
+              {isLoading ? (
+                <div className="p-4">
+                  <RowsSkeleton />
+                </div>
+              ) : students.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={Users}
+                    title="Nenhum aluno cadastrado"
+                    description="Cadastre o primeiro aluno para começar a controlar as mensalidades."
+                    action={{
+                      label: "Cadastrar aluno",
+                      href: "/dashboard/student/new-student",
+                    }}
+                  />
+                </div>
+              ) : filtered.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={CheckCircle}
+                    title="Nenhum aluno nesta categoria"
+                    description="Nenhuma mensalidade corresponde ao filtro selecionado neste mês."
+                    action={{
+                      label: "Mostrar todos",
+                      onClick: () => setFilter("all"),
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-50 px-2 py-2">
+                  {filtered.map((item) => (
+                    <PaymentRow
+                      key={item.student.id}
+                      item={item}
+                      onRegister={() => setModalItem(item)}
+                      onEdit={() => setModalItem(item)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </>
   );

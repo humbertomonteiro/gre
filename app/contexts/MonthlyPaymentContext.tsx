@@ -3,6 +3,7 @@
 import {
   createContext,
   ReactNode,
+  useCallback,
   useContext,
   useState,
   useEffect,
@@ -16,6 +17,7 @@ import { makeUpdateMonthlyPaymentUseCase } from "@/core/main/factories/monthlyPa
 import { useUser } from "./UserContext";
 import { useStudent } from "./StudentsContext";
 import { Student } from "@/core/domain/entities";
+import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 
 // ─── tipos exportados ─────────────────────────────────────────────────────────
 
@@ -44,6 +46,10 @@ interface MonthlyPaymentContextType {
   // dados
   monthView: StudentPaymentView[];
   isLoading: boolean;
+  /** Mensagem amigável do último erro ao carregar (null = sem erro). */
+  loadError: string | null;
+  /** Recarrega os registros do mês exibido. */
+  reload: () => Promise<void>;
 
   // ações
   registerPayment: (
@@ -100,8 +106,17 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   const [viewMonth, setViewMonth] = useState(now.getMonth() + 1);
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [records, setRecords] = useState<MonthlyPayment[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
   const userId = user?.id ?? null;
+
+  const reload = useCallback(async () => {
+    // Limpa a chave para o estado de carregamento voltar a ser exibido
+    // enquanto o efeito busca os registros novamente.
+    setLoadedKey(null);
+    setReloadCount((c) => c + 1);
+  }, []);
 
   // ── carregar registros do Firestore para o mês atual ─────────────────────
   useEffect(() => {
@@ -111,13 +126,26 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
       const uc = makeGetMonthlyPaymentsByMonthUseCase();
       const result = await uc.execute(userId, viewMonth, viewYear);
       if (cancelled) return;
-      setRecords(result.isSuccess && result.value ? result.value : []);
+      if (result.isSuccess && result.value) {
+        setLoadError(null);
+        setRecords(result.value);
+      } else if (result.error?.statusCode === 404) {
+        setLoadError(null);
+        setRecords([]);
+      } else {
+        setLoadError(
+          friendlyErrorMessage(
+            result.error,
+            "Não foi possível carregar as mensalidades."
+          )
+        );
+      }
       setLoadedKey(`${userId}-${viewMonth}-${viewYear}`);
     })();
     return () => {
       cancelled = true;
     };
-  }, [userId, viewMonth, viewYear, students.length]);
+  }, [userId, viewMonth, viewYear, students.length, reloadCount]);
 
   // O carregamento é derivado de "ainda não carregou para esta chave".
   const isLoading =
@@ -224,7 +252,9 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     const result = await uc.execute(props);
 
     if (!result.isSuccess || !result.value) {
-      return { error: result.error?.message ?? "Erro ao registrar pagamento" };
+      return {
+        error: friendlyErrorMessage(result.error, "Erro ao registrar pagamento"),
+      };
     }
 
     setRecords((prev) => {
@@ -242,7 +272,9 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     const result = await uc.execute(paymentId, input);
 
     if (!result.isSuccess) {
-      return { error: result.error?.message ?? "Erro ao atualizar pagamento" };
+      return {
+        error: friendlyErrorMessage(result.error, "Erro ao atualizar pagamento"),
+      };
     }
 
     // Atualiza localmente
@@ -281,7 +313,9 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     const uc = makeUpsertMonthlyPaymentUseCase();
     const result = await uc.execute(props);
     if (!result.isSuccess || !result.value) {
-      return { error: result.error?.message ?? "Erro ao marcar como atrasado" };
+      return {
+        error: friendlyErrorMessage(result.error, "Erro ao marcar como atrasado"),
+      };
     }
 
     setRecords((prev) => [...prev, result.value!]);
@@ -297,6 +331,8 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
         goToNextMonth,
         monthView,
         isLoading,
+        loadError,
+        reload,
         registerPayment,
         updatePayment,
         markOverdue,

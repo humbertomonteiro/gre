@@ -10,25 +10,25 @@ export const STATUS_CONFIG: Record<
   paid: {
     label: "Pago",
     bg: "bg-green-100",
-    text: "text-green-700",
-    icon: <CheckCircle className="w-3.5 h-3.5" />,
+    text: "text-green-800",
+    icon: <CheckCircle className="w-3.5 h-3.5" aria-hidden="true" />,
   },
   pending: {
     label: "Pendente",
     bg: "bg-amber-100",
-    text: "text-amber-700",
-    icon: <Clock className="w-3.5 h-3.5" />,
+    text: "text-amber-800",
+    icon: <Clock className="w-3.5 h-3.5" aria-hidden="true" />,
   },
   overdue: {
     label: "Atrasado",
     bg: "bg-red-100",
     text: "text-red-700",
-    icon: <AlertCircle className="w-3.5 h-3.5" />,
+    icon: <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />,
   },
   future: {
     label: "Previsto",
     bg: "bg-slate-100",
-    text: "text-slate-500",
-    icon: <Clock className="w-3.5 h-3.5" />,
+    text: "text-slate-600",
+    icon: <Clock className="w-3.5 h-3.5" aria-hidden="true" />,
   },
 };

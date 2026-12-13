@@ -1,14 +1,19 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Clock, MoreVertical, Users, Eye, Pencil, Trash2, AlertTriangle } from "lucide-react";
+import { useState } from "react";
+import { Clock, Users, Eye, Pencil, Trash2, AlertTriangle } from "lucide-react";
 import { useStudent } from "../contexts/StudentsContext";
 import { useClasse } from "../contexts/ClassesContext";
 import { ClassEntity } from "@/core/domain/entities";
 import ClassDetailsCard from "./DetailsClass";
+import OptionsMenu from "./ui/OptionsMenu";
+import Modal from "./ui/Modal";
+import SubmitButton from "./ui/SubmitButton";
 import { makeUpdateClassUseCase } from "@/core/main/factories/class/makeUpdateClassUseCase";
 import { makeDeleteClassUseCase } from "@/core/main/factories/class/makeDeleteClassUseCase";
 import { UpdateClassProps } from "@/core/types/entities";
+import { useToast } from "./feedback/Toast";
+import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 
 // ─── Modal de confirmação ─────────────────────────────────────────────────────
 
@@ -26,14 +31,16 @@ function DeleteConfirmModal({
   isLoading: boolean;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6">
+    <Modal titleId="delete-class-title" onClose={onCancel} panelClassName="max-w-sm">
+      <div className="p-6">
         <div className="flex items-center gap-3 mb-4">
           <div className="w-10 h-10 bg-red-100 rounded-xl flex items-center justify-center shrink-0">
-            <AlertTriangle className="w-5 h-5 text-red-600" />
+            <AlertTriangle className="w-5 h-5 text-red-700" aria-hidden="true" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-slate-800">Apagar turma</h3>
+            <h3 id="delete-class-title" className="text-base font-bold text-slate-800">
+              Apagar turma
+            </h3>
             <p className="text-xs text-slate-500 mt-0.5">Esta ação não pode ser desfeita</p>
           </div>
         </div>
@@ -44,7 +51,7 @@ function DeleteConfirmModal({
         </p>
 
         {studentCount > 0 && (
-          <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mb-4">
+          <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mb-4">
             Esta turma possui <strong>{studentCount} {studentCount === 1 ? "aluno" : "alunos"}</strong> vinculado{studentCount === 1 ? "" : "s"}. Os alunos não serão apagados, mas ficarão sem turma.
           </p>
         )}
@@ -53,59 +60,23 @@ function DeleteConfirmModal({
           <button
             onClick={onCancel}
             disabled={isLoading}
-            className="flex-1 py-2.5 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors"
+            data-autofocus
+            className="flex-1 min-h-11 py-2.5 border border-slate-500 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors"
           >
             Cancelar
           </button>
-          <button
+          <SubmitButton
             onClick={onConfirm}
-            disabled={isLoading}
-            className="flex-1 py-2.5 bg-red-600 text-white rounded-xl text-sm font-medium hover:bg-red-700 disabled:opacity-50 transition-colors"
+            loading={isLoading}
+            loadingLabel="Apagando…"
+            variant="danger"
+            className="flex-1"
           >
-            {isLoading ? "Apagando…" : "Apagar"}
-          </button>
+            Apagar
+          </SubmitButton>
         </div>
       </div>
-    </div>
-  );
-}
-
-// ─── Menu dropdown ────────────────────────────────────────────────────────────
-
-function OptionsMenu({
-  onView,
-  onEdit,
-  onDelete,
-}: {
-  onView: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  return (
-    <div className="absolute right-0 top-full mt-1 w-44 bg-white rounded-xl shadow-lg border border-slate-200 z-20 overflow-hidden">
-      <button
-        onClick={onView}
-        className="flex items-center gap-2.5 w-full px-3 py-2.5 text-sm text-slate-700 hover:bg-slate-50 transition-colors"
-      >
-        <Eye className="w-4 h-4 text-slate-400" />
-        Ver detalhes
-      </button>
-      <button
-        onClick={onEdit}
-        className="flex items-center gap-2.5 w-full px-3 py-2.5 text-sm text-slate-700 hover:bg-slate-50 transition-colors"
-      >
-        <Pencil className="w-4 h-4 text-slate-400" />
-        Editar
-      </button>
-      <div className="border-t border-slate-100 my-1" />
-      <button
-        onClick={onDelete}
-        className="flex items-center gap-2.5 w-full px-3 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
-      >
-        <Trash2 className="w-4 h-4" />
-        Apagar turma
-      </button>
-    </div>
+    </Modal>
   );
 }
 
@@ -119,54 +90,61 @@ interface ClassCardProps {
 export default function ClassCard({ index, classItem }: ClassCardProps) {
   const { students } = useStudent();
   const { updateClass, deleteClass } = useClasse();
+  const toast = useToast();
 
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [detailsMode, setDetailsMode] = useState<"view" | "edit">("view");
-  const [menuOpen, setMenuOpen] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const menuRef = useRef<HTMLDivElement>(null);
   const studentCount = students?.filter((s) => s.classId === classItem.id).length ?? 0;
 
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, []);
-
   const handleViewDetails = () => {
-    setMenuOpen(false);
     setDetailsMode("view");
     setIsDetailsOpen(true);
   };
 
   const handleEdit = () => {
-    setMenuOpen(false);
     setDetailsMode("edit");
     setIsDetailsOpen(true);
   };
 
-  const handleSaveClass = async (updatedClass: UpdateClassProps) => {
+  const handleSaveClass = async (
+    updatedClass: UpdateClassProps
+  ): Promise<{ error?: string }> => {
     const updateClasse = makeUpdateClassUseCase();
     const result = await updateClasse.execute(classItem.id, updatedClass);
-    if (result.isSuccess && result.value) updateClass(result.value);
-    setIsDetailsOpen(false);
+    if (result.isSuccess && result.value) {
+      updateClass(result.value);
+      toast.success("Turma atualizada com sucesso.");
+      return {};
+    }
+    return {
+      error: friendlyErrorMessage(result.error, "Não foi possível salvar a turma."),
+    };
   };
 
   const handleDeleteConfirm = async () => {
+    if (isDeleting) return;
     setIsDeleting(true);
     try {
       const uc = makeDeleteClassUseCase();
       const result = await uc.execute(classItem.id);
-      if (result.isSuccess) deleteClass(classItem.id);
+      if (result.isSuccess) {
+        deleteClass(classItem.id);
+        toast.success(`Turma ${classItem.name} apagada.`);
+        setShowDeleteModal(false);
+      } else {
+        toast.error(
+          friendlyErrorMessage(result.error, "Não foi possível apagar a turma.")
+        );
+      }
+    } catch (error) {
+      toast.error(
+        friendlyErrorMessage(error, "Não foi possível apagar a turma.")
+      );
     } finally {
       setIsDeleting(false);
-      setShowDeleteModal(false);
     }
   };
 
@@ -191,28 +169,33 @@ export default function ClassCard({ index, classItem }: ClassCardProps) {
             <h3 className="text-base font-semibold text-slate-800 truncate mb-1">
               {classItem.name}
             </h3>
-            <div className="flex items-center gap-2 text-sm text-slate-500">
-              <Clock className="w-3.5 h-3.5 shrink-0" />
+            <div className="flex items-center gap-2 text-sm text-slate-600">
+              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{classItem.time}</span>
             </div>
           </div>
 
-          <div className="relative ml-2 shrink-0" ref={menuRef}>
-            <button
-              onClick={() => setMenuOpen((o) => !o)}
-              className="p-1.5 rounded-lg hover:bg-slate-100 transition-colors opacity-0 group-hover:opacity-100"
-            >
-              <MoreVertical className="w-4 h-4 text-slate-500" />
-            </button>
-
-            {menuOpen && (
-              <OptionsMenu
-                onView={handleViewDetails}
-                onEdit={handleEdit}
-                onDelete={() => { setMenuOpen(false); setShowDeleteModal(true); }}
-              />
-            )}
-          </div>
+          <OptionsMenu
+            label={`Opções de ${classItem.name}`}
+            items={[
+              {
+                label: "Ver detalhes",
+                icon: <Eye className="w-4 h-4 text-slate-500" aria-hidden="true" />,
+                onClick: handleViewDetails,
+              },
+              {
+                label: "Editar",
+                icon: <Pencil className="w-4 h-4 text-slate-500" aria-hidden="true" />,
+                onClick: handleEdit,
+              },
+              {
+                label: "Apagar turma",
+                icon: <Trash2 className="w-4 h-4" aria-hidden="true" />,
+                onClick: () => setShowDeleteModal(true),
+                danger: true,
+              },
+            ]}
+          />
         </div>
 
         <div className="flex items-center justify-between mb-4">
@@ -220,14 +203,14 @@ export default function ClassCard({ index, classItem }: ClassCardProps) {
             className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
               classItem.isActive
                 ? "bg-green-100 text-green-700"
-                : "bg-slate-100 text-slate-500"
+                : "bg-slate-100 text-slate-600"
             }`}
           >
             {classItem.isActive ? "Ativa" : "Inativa"}
           </span>
 
-          <span className="flex items-center gap-1.5 text-sm text-slate-500">
-            <Users className="w-3.5 h-3.5" />
+          <span className="flex items-center gap-1.5 text-sm text-slate-600">
+            <Users className="w-3.5 h-3.5" aria-hidden="true" />
             {studentCount} {studentCount === 1 ? "aluno" : "alunos"}
           </span>
         </div>
@@ -235,13 +218,13 @@ export default function ClassCard({ index, classItem }: ClassCardProps) {
         <div className="flex gap-2 pt-4 border-t border-slate-100">
           <button
             onClick={handleViewDetails}
-            className="flex-1 py-2 text-sm text-blue-600 hover:bg-blue-50 rounded-lg transition-colors font-medium"
+            className="flex-1 min-h-11 py-2 text-sm text-blue-700 hover:bg-blue-50 rounded-lg transition-colors font-medium"
           >
             Ver detalhes
           </button>
           <button
             onClick={handleEdit}
-            className="flex-1 py-2 text-sm text-slate-600 hover:bg-slate-50 rounded-lg transition-colors font-medium"
+            className="flex-1 min-h-11 py-2 text-sm text-slate-700 hover:bg-slate-50 rounded-lg transition-colors font-medium"
           >
             Editar
           </button>

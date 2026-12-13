@@ -12,6 +12,7 @@ import {
 import { makeAuthProvider } from "@/core/main/factories/auth/makeAuthProvider";
 import { makeLoginUserUseCase } from "@/core/main/factories/auth/makeLoginUserUseCase";
 import { FirebaseUserRepository } from "@/core/infra/firebase/repositories/FirebaseUserRepository";
+import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 
 /** Perfil público do usuário logado (nunca contém credenciais). */
 export interface SessionUser {
@@ -107,7 +108,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       if (!result.isSuccess || !result.value) {
         return {
-          error: result.error?.message ?? "Erro ao fazer login. Tente novamente.",
+          error: friendlyErrorMessage(
+            result.error,
+            "Erro ao fazer login. Tente novamente."
+          ),
         };
       }
 
@@ -138,10 +142,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
         return {};
       } catch (error) {
         return {
-          error:
-            error instanceof Error
-              ? error.message
-              : "Não foi possível enviar o e-mail de recuperação.",
+          error: friendlyErrorMessage(
+            error,
+            "Não foi possível enviar o e-mail de recuperação."
+          ),
         };
       }
     },

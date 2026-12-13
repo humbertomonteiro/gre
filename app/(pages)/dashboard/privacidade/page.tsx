@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -26,19 +26,32 @@ import { FirebaseMonthlyPaymentRepository } from "@/core/infra/firebase/reposito
 import { FirebaseUserRepository } from "@/core/infra/firebase/repositories/FirebaseUserRepository";
 import { makeAuthProvider } from "@/core/main/factories/auth/makeAuthProvider";
 import { downloadJson } from "@/app/lib/downloadJson";
+import FormField, { inputClassName } from "@/app/components/ui/FormField";
+import SubmitButton from "@/app/components/ui/SubmitButton";
+import { useToast } from "@/app/components/feedback/Toast";
+import {
+  DELETE_ACCOUNT_FORM_ORDER,
+  FieldErrors,
+  focusFirstFieldError,
+  validateDeleteAccountForm,
+} from "@/app/lib/fieldErrors";
+import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 
 export default function PrivacidadeContaPage() {
   const router = useRouter();
+  const toast = useToast();
   const { user, signOut } = useUser();
-  const { students } = useStudent();
+  const { students, isLoading: studentsLoading, loadError: studentsError } =
+    useStudent();
 
   const [isExporting, setIsExporting] = useState(false);
-  const [exportFeedback, setExportFeedback] = useState("");
 
   const [confirmText, setConfirmText] = useState("");
   const [password, setPassword] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const deleteFormRef = useRef<HTMLFormElement>(null);
 
   const pendingStudents = students.filter((s) => s.isDataConsentPending());
   const revokedStudents = students.filter(
@@ -48,7 +61,6 @@ export default function PrivacidadeContaPage() {
   const handleExportAccount = async () => {
     if (!user) return;
     setIsExporting(true);
-    setExportFeedback("");
     try {
       const studentRepo = new FirebaseStudentRepository();
       const noteRepo = new FirebaseNoteRepository();
@@ -76,23 +88,29 @@ export default function PrivacidadeContaPage() {
         payments: payments.map((p) => p.toDTO()),
       });
       downloadJson(exportFileName("meus-dados-gre"), data);
-      setExportFeedback("Arquivo com todos os seus dados gerado.");
+      toast.success("Arquivo com todos os seus dados gerado.");
     } catch {
-      setExportFeedback("Não foi possível exportar. Tente novamente.");
+      toast.error("Não foi possível exportar. Tente novamente.");
     } finally {
       setIsExporting(false);
     }
   };
 
-  const handleDeleteAccount = async () => {
-    if (confirmText.trim() !== "EXCLUIR") {
-      setDeleteError('Digite EXCLUIR para confirmar.');
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isDeleting) return;
+
+    const errors = validateDeleteAccountForm({ confirmText, password });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstFieldError(
+        errors,
+        DELETE_ACCOUNT_FORM_ORDER,
+        deleteFormRef.current ?? document
+      );
       return;
     }
-    if (!password) {
-      setDeleteError("Informe sua senha para confirmar a exclusão.");
-      return;
-    }
+
     setIsDeleting(true);
     setDeleteError("");
     try {
@@ -122,10 +140,9 @@ export default function PrivacidadeContaPage() {
       await signOut().catch(() => undefined);
       router.replace("/login");
     } catch (error) {
+      // Nunca exibir a mensagem crua do Firebase (códigos em inglês).
       setDeleteError(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível excluir a conta."
+        friendlyErrorMessage(error, "Não foi possível excluir a conta.")
       );
     } finally {
       setIsDeleting(false);
@@ -136,7 +153,7 @@ export default function PrivacidadeContaPage() {
     <div className="p-6 max-w-3xl mx-auto space-y-6">
       <div>
         <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
-          <ShieldCheck className="w-6 h-6 text-blue-600" />
+          <ShieldCheck className="w-6 h-6 text-blue-600" aria-hidden="true" />
           Privacidade e dados
         </h2>
         <p className="text-slate-500 text-sm mt-1">
@@ -148,7 +165,7 @@ export default function PrivacidadeContaPage() {
       {/* Política */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
         <p className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-          <FileText className="w-4 h-4 text-slate-400" />
+          <FileText className="w-4 h-4 text-slate-500" />
           Política de Privacidade
         </p>
         <p className="text-sm text-slate-500">
@@ -158,7 +175,7 @@ export default function PrivacidadeContaPage() {
         <Link
           href="/privacidade"
           target="_blank"
-          className="inline-block text-sm text-blue-600 font-medium hover:underline"
+          className="inline-flex items-center min-h-11 text-sm text-blue-700 font-medium hover:underline"
         >
           Abrir a Política de Privacidade
         </Link>
@@ -167,10 +184,18 @@ export default function PrivacidadeContaPage() {
       {/* Consentimentos pendentes */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
         <p className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-          <Users className="w-4 h-4 text-slate-400" />
+          <Users className="w-4 h-4 text-slate-500" />
           Consentimentos dos alunos
         </p>
-        {pendingStudents.length === 0 && revokedStudents.length === 0 ? (
+        {studentsLoading ? (
+          <p role="status" className="text-sm text-slate-500">
+            Carregando consentimentos…
+          </p>
+        ) : studentsError ? (
+          <p role="alert" className="text-sm text-red-700">
+            {studentsError}
+          </p>
+        ) : pendingStudents.length === 0 && revokedStudents.length === 0 ? (
           <p className="text-sm text-slate-500">
             Todos os alunos estão com o consentimento de tratamento em dia.
           </p>
@@ -187,7 +212,7 @@ export default function PrivacidadeContaPage() {
                     <li key={s.id}>
                       <Link
                         href="/dashboard/student"
-                        className="text-blue-600 hover:underline"
+                        className="inline-flex items-center min-h-11 text-blue-700 hover:underline"
                       >
                         {s.name}
                       </Link>
@@ -218,7 +243,7 @@ export default function PrivacidadeContaPage() {
       {/* Exportar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
         <p className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-          <Download className="w-4 h-4 text-slate-400" />
+          <Download className="w-4 h-4 text-slate-500" />
           Exportar meus dados
         </p>
         <p className="text-sm text-slate-500">
@@ -227,17 +252,15 @@ export default function PrivacidadeContaPage() {
           (para entregar ao responsável), use o botão “Exportar dados” no
           cartão do aluno.
         </p>
-        {exportFeedback && (
-          <p className="text-sm text-slate-600">{exportFeedback}</p>
-        )}
-        <button
+        <SubmitButton
           onClick={handleExportAccount}
-          disabled={isExporting}
-          className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
+          loading={isExporting}
+          loadingLabel="Gerando..."
+          className="text-sm"
         >
-          <Download className="w-4 h-4" />
-          {isExporting ? "Gerando..." : "Exportar todos os meus dados"}
-        </button>
+          <Download className="w-4 h-4" aria-hidden="true" />
+          Exportar todos os meus dados
+        </SubmitButton>
       </div>
 
       {/* Excluir conta */}
@@ -251,60 +274,71 @@ export default function PrivacidadeContaPage() {
           alunos, turmas, anotações, mensalidades e transações. Esta ação
           não pode ser desfeita. Recomendamos exportar seus dados antes.
         </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="delete-confirm"
-              className="block text-sm font-medium text-slate-700 mb-1"
-            >
-              Digite EXCLUIR para confirmar
-            </label>
-            <input
-              id="delete-confirm"
-              type="text"
-              value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
-              placeholder="EXCLUIR"
-              autoComplete="off"
-              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm text-gray-700 focus:ring-2 focus:ring-red-400 focus:border-red-400"
-              disabled={isDeleting}
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="delete-password"
-              className="block text-sm font-medium text-slate-700 mb-1"
-            >
-              Sua senha atual
-            </label>
-            <input
-              id="delete-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Senha"
-              autoComplete="current-password"
-              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm text-gray-700 focus:ring-2 focus:ring-red-400 focus:border-red-400"
-              disabled={isDeleting}
-            />
-          </div>
-        </div>
-        {deleteError && (
-          <p
-            role="alert"
-            className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-3"
-          >
-            {deleteError}
-          </p>
-        )}
-        <button
-          onClick={handleDeleteAccount}
-          disabled={isDeleting}
-          className="flex items-center gap-2 px-4 py-2.5 bg-red-600 text-white rounded-xl text-sm font-medium hover:bg-red-700 disabled:opacity-50 transition-colors"
+        <form
+          ref={deleteFormRef}
+          onSubmit={handleDeleteAccount}
+          noValidate
+          className="space-y-3"
         >
-          <Trash2 className="w-4 h-4" />
-          {isDeleting ? "Excluindo..." : "Excluir minha conta"}
-        </button>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              name="confirmText"
+              label="Digite EXCLUIR para confirmar"
+              required
+              error={fieldErrors.confirmText}
+            >
+              <input
+                type="text"
+                value={confirmText}
+                onChange={(e) => {
+                  setConfirmText(e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, confirmText: "" }));
+                }}
+                placeholder="EXCLUIR"
+                autoComplete="off"
+                className={inputClassName(Boolean(fieldErrors.confirmText))}
+                disabled={isDeleting}
+              />
+            </FormField>
+            <FormField
+              name="password"
+              label="Sua senha atual"
+              required
+              error={fieldErrors.password}
+            >
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, password: "" }));
+                }}
+                placeholder="Senha"
+                autoComplete="current-password"
+                className={inputClassName(Boolean(fieldErrors.password))}
+                disabled={isDeleting}
+              />
+            </FormField>
+          </div>
+          {deleteError && (
+            <p
+              role="alert"
+              className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3"
+            >
+              {deleteError}
+            </p>
+          )}
+          <SubmitButton
+            type="submit"
+            variant="danger"
+            loading={isDeleting}
+            loadingLabel="Excluindo..."
+            className="text-sm"
+          >
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
+            Excluir minha conta
+          </SubmitButton>
+        </form>
       </div>
     </div>
   );
