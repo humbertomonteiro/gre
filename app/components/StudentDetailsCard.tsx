@@ -82,14 +82,10 @@ export default function StudentDetailsCard({
     if (isOpen && activeTab === "anotacoes") {
       loadNotes(student.id);
     }
-<<<<<<< HEAD
     if (isOpen && activeTab === "pagamentos") {
       loadHistory(student.id);
     }
-  }, [isOpen, activeTab, student.id]);
-=======
-  }, [isOpen, activeTab, student.id, loadNotes]);
->>>>>>> 4ab1132fcbbd0016afe08b7e7095d23f7f57a3d6
+  }, [isOpen, activeTab, student.id, loadNotes, loadHistory]);
 
   if (!isOpen) return null;
 

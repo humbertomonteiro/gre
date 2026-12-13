@@ -1,5 +1,6 @@
 import { GetPaymentHistoryByStudentUseCase } from "../../use-cases/monthlyPayment/GetPaymentHistoryByStudentUseCase";
 import { MonthlyPayment } from "../../entities";
+import { MonthlyPaymentRepository } from "../../../types/entities";
 
 function makePayment(id: string, month: number, year: number) {
   const result = MonthlyPayment.create({
@@ -17,7 +18,7 @@ function makePayment(id: string, month: number, year: number) {
   return result.value!;
 }
 
-const mockRepo = {
+const mockRepo: jest.Mocked<MonthlyPaymentRepository> = {
   save: jest.fn(),
   update: jest.fn(),
   findByUserAndMonth: jest.fn(),
@@ -37,8 +38,10 @@ describe("GetPaymentHistoryByStudentUseCase", () => {
     const mar = makePayment("p-mar", 3, 2026);
     mockRepo.findByStudent.mockResolvedValue([jan, dec, mar]);
 
-    const useCase = new GetPaymentHistoryByStudentUseCase(mockRepo as any);
-    const result = await useCase.execute("s1");
+    const useCase = new GetPaymentHistoryByStudentUseCase(mockRepo);
+    const result = await useCase.execute("s1", "u1");
+
+    expect(mockRepo.findByStudent).toHaveBeenCalledWith("s1", "u1");
 
     expect(result.isSuccess).toBe(true);
     expect(result.value!.map((p) => p.id)).toEqual(["p-mar", "p-jan", "p-dec"]);

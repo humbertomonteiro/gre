@@ -1,5 +1,5 @@
 import { QueryDocumentSnapshot, Timestamp } from "firebase-admin/firestore";
-import { adminDb } from "../config";
+import { getAdminDb } from "../config";
 import { MonthlyPayment } from "@/core/domain/entities";
 import { AppError } from "@/core/errors";
 import {
@@ -26,11 +26,11 @@ const COLLECTION = "monthlyPayments";
 /** Repositório server-side (Admin SDK) — usado apenas pelo cron, que precisa ler/escrever entre todos os usuários. */
 export class AdminMonthlyPaymentRepository implements MonthlyPaymentRepository {
   async save(payment: MonthlyPayment): Promise<void> {
-    await adminDb.collection(COLLECTION).doc(payment.id).set(payment.toDTO());
+    await getAdminDb().collection(COLLECTION).doc(payment.id).set(payment.toDTO());
   }
 
   async update(id: string, input: UpdatePaymentInput): Promise<void> {
-    await adminDb
+    await getAdminDb()
       .collection(COLLECTION)
       .doc(id)
       .update({ ...input, updatedAt: new Date() });
@@ -41,7 +41,7 @@ export class AdminMonthlyPaymentRepository implements MonthlyPaymentRepository {
     month: number,
     year: number
   ): Promise<MonthlyPayment[]> {
-    const snap = await adminDb
+    const snap = await getAdminDb()
       .collection(COLLECTION)
       .where("userId", "==", userId)
       .where("month", "==", month)
@@ -51,7 +51,7 @@ export class AdminMonthlyPaymentRepository implements MonthlyPaymentRepository {
   }
 
   async findOverdueByUser(userId: string): Promise<MonthlyPayment[]> {
-    const snap = await adminDb
+    const snap = await getAdminDb()
       .collection(COLLECTION)
       .where("userId", "==", userId)
       .where("status", "==", "overdue")
@@ -59,16 +59,20 @@ export class AdminMonthlyPaymentRepository implements MonthlyPaymentRepository {
     return this.toEntities(snap.docs);
   }
 
-  async findByStudent(studentId: string): Promise<MonthlyPayment[]> {
-    const snap = await adminDb
+  async findByStudent(
+    studentId: string,
+    userId: string
+  ): Promise<MonthlyPayment[]> {
+    const snap = await getAdminDb()
       .collection(COLLECTION)
       .where("studentId", "==", studentId)
+      .where("userId", "==", userId)
       .get();
     return this.toEntities(snap.docs);
   }
 
   async delete(id: string): Promise<void> {
-    await adminDb
+    await getAdminDb()
       .collection(COLLECTION)
       .doc(id)
       .delete()

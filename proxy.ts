@@ -2,8 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 
 const PUBLIC_ROUTES = ["/login", "/register"];
 
-<<<<<<< HEAD
-=======
+// Rotas de API com autenticação própria (CRON_SECRET validado no
+// handler): o proxy não deve redirecioná-las para o login, pois o
+// chamador (Vercel Cron) não carrega o cookie de sessão.
+const API_ROUTES_WITH_OWN_AUTH = ["/api/cron"];
+
 /**
  * Proxy (convenção do Next 16, substitui o antigo middleware).
  *
@@ -14,7 +17,6 @@ const PUBLIC_ROUTES = ["/login", "/register"];
  * (UserContext via onAuthStateChanged). Nenhum dado é liberado por
  * este arquivo.
  */
->>>>>>> 4ab1132fcbbd0016afe08b7e7095d23f7f57a3d6
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -22,17 +24,13 @@ export function proxy(request: NextRequest) {
     pathname.startsWith(route)
   );
 
-<<<<<<< HEAD
-  const token = request.cookies.get("auth-token")?.value;
-
-  // Usuário autenticado tentando acessar página pública → redireciona para dashboard
-  if (isPublicRoute && token) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+  const hasOwnAuth = API_ROUTES_WITH_OWN_AUTH.some((route) =>
+    pathname.startsWith(route)
+  );
+  if (hasOwnAuth) {
+    return NextResponse.next();
   }
 
-  // Usuário não autenticado tentando acessar rota protegida → redireciona para login
-  if (!isPublicRoute && !token) {
-=======
   const hasSession = request.cookies.get("gre-session")?.value === "1";
 
   // Com sessão, páginas públicas redirecionam para o dashboard.
@@ -42,7 +40,6 @@ export function proxy(request: NextRequest) {
 
   // Sem sessão, rotas protegidas redirecionam para o login.
   if (!isPublicRoute && !hasSession) {
->>>>>>> 4ab1132fcbbd0016afe08b7e7095d23f7f57a3d6
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
