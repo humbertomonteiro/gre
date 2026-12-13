@@ -162,6 +162,17 @@ export default function StudentDetailsCard({
     }
   }, [isOpen, activeTab, student.id, loadNotes, loadHistory]);
 
+  // Mantém a aba ativa visível na faixa rolável (mobile): sem isto,
+  // "Pagamentos" pode ficar fora da área visível da barra.
+  useEffect(() => {
+    if (!isOpen || isEditing) return;
+    const index = TABS.findIndex((t) => t.id === activeTab);
+    tabRefs.current[index]?.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [isOpen, isEditing, activeTab]);
+
   if (!isOpen) return null;
 
   const studentClass = classes?.find((cls) => cls.id === student.classId);
@@ -388,7 +399,7 @@ export default function StudentDetailsCard({
       panelClassName="max-w-2xl max-h-[90vh] overflow-hidden flex flex-col"
     >
       {/* HEADER */}
-      <div className="flex items-center justify-between p-6 border-b border-slate-200">
+      <div className="flex items-center justify-between p-6 border-b border-slate-200 shrink-0">
         <div>
           <h2 id="student-details-title" className="text-xl font-bold text-slate-800">
             {isEditing ? "Editar Aluno" : student.name}
@@ -435,12 +446,15 @@ export default function StudentDetailsCard({
         </div>
       </div>
 
-      {/* TABS (só no modo view) */}
+      {/* TABS (só no modo view) — shrink-0 é essencial: com
+          overflow-x-auto, o tamanho mínimo automático do item flex
+          vira 0 e a faixa colapsava para ~20px, escondendo os
+          rótulos atrás do conteúdo rolável. */}
       {!isEditing && (
         <div
           role="tablist"
           aria-label="Seções do aluno"
-          className="flex border-b border-slate-200 px-6 overflow-x-auto"
+          className="flex border-b border-slate-200 px-6 overflow-x-auto shrink-0"
         >
           {TABS.map((tab, index) => {
             const Icon = tab.icon;
@@ -478,7 +492,7 @@ export default function StudentDetailsCard({
       )}
 
       {/* CONTENT */}
-      <div className="p-6 overflow-y-auto flex-1">
+      <div className="p-6 overflow-y-auto flex-1 min-h-0">
         {isEditing ? (
           /* ── EDIT MODE ── */
           <form
@@ -1173,7 +1187,7 @@ export default function StudentDetailsCard({
       </div>
 
       {/* FOOTER */}
-      <div className="flex justify-end gap-3 p-6 border-t border-slate-200 bg-slate-50">
+      <div className="flex justify-end gap-3 p-6 border-t border-slate-200 bg-slate-50 shrink-0">
         {isEditing ? (
           <>
             <button
