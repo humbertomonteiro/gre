@@ -39,14 +39,14 @@ function makeStudent(): Student {
     userId: "dono-1",
     classId: "turma-1",
     name: "João da Silva",
-    birthDate: new Date("2015-06-10"),
+    birthDate: "2015-06-10",
     grade: GRADES[2],
     schoolName: "Escola Alegria",
     guardianName: "Maria Silva",
     phone: "(11) 99999-9999",
-    monthlyPayment: 800,
+    monthlyPaymentCents: 80000,
     paymentDay: 10,
-    supportStartDate: new Date("2024-01-01"),
+    supportStartDate: "2024-01-01",
   }).value!;
 }
 
@@ -68,7 +68,8 @@ function makePayment(id: string): MonthlyPayment {
     month: 12,
     year: 2026,
     dueDay: 10,
-    expectedValue: 800,
+    dueDate: "2026-03-10",
+    expectedValueCents: 80000,
     status: "pending",
     createdAt: new Date("2026-12-01"),
   }).value!;

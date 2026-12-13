@@ -6,8 +6,11 @@ export type MonthlyPaymentErrorField =
   | "month"
   | "year"
   | "dueDay"
+  | "dueDate"
   | "expectedValue"
   | "paidValue"
+  | "paidAt"
+  | "overdueSince"
   | "status";
 
 export class MonthlyPaymentError extends AppError {

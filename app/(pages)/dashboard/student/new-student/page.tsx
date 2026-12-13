@@ -36,6 +36,8 @@ import {
   validateStudentForm,
 } from "@/app/lib/fieldErrors";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
+import { parseMoneyInput } from "@/core/application/money/money";
+import { todayCivil } from "@/core/application/dates/civilDate";
 
 export default function NewStudentPage() {
   const router = useRouter();
@@ -59,7 +61,7 @@ export default function NewStudentPage() {
     classId: "",
     monthlyPayment: "",
     paymentDay: "1",
-    supportStartDate: new Date().toISOString().split("T")[0],
+    supportStartDate: todayCivil(),
     address: "",
     cognitiveDifficulty: "",
   });
@@ -100,7 +102,11 @@ export default function NewStudentPage() {
     setIsLoading(true);
 
     try {
-      const birthDate = new Date(formData.birthDate);
+      const monthlyPaymentCents = parseMoneyInput(formData.monthlyPayment);
+      if (monthlyPaymentCents === null) {
+        // validateStudentForm já apontou o campo; nada a enviar.
+        return;
+      }
 
       const createStudentUseCase = makeCreateStudentUseCase();
       const result = await createStudentUseCase.execute({
@@ -108,7 +114,7 @@ export default function NewStudentPage() {
         userId: user.id,
         classId: formData.classId,
         name: formData.name,
-        birthDate: birthDate,
+        birthDate: formData.birthDate,
         grade: formData.grade as Grade,
         schoolName: formData.schoolName,
         guardianName: formData.guardianName,
@@ -130,11 +136,9 @@ export default function NewStudentPage() {
           source: "cadastro",
           policyVersion: PRIVACY_POLICY_VERSION,
         },
-        monthlyPayment: Number.parseFloat(
-          formData.monthlyPayment.replace(",", ".")
-        ),
+        monthlyPaymentCents,
         paymentDay: Number.parseInt(formData.paymentDay),
-        supportStartDate: new Date(formData.supportStartDate),
+        supportStartDate: formData.supportStartDate,
         address: formData.address || null,
         cognitiveDifficulty: formData.cognitiveDifficulty || null,
       });
@@ -519,9 +523,8 @@ export default function NewStudentPage() {
                     aria-hidden="true"
                   />
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={formData.monthlyPayment}
                     onChange={(e) =>
                       handleChange("monthlyPayment", e.target.value)

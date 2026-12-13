@@ -1,4 +1,5 @@
 import { MonthlyPayment } from "../../domain/entities";
+import { CivilDate } from "../../application/dates/civilDate";
 
 export type PaymentStatus = "pending" | "paid" | "overdue";
 export type ReminderType = "upcoming" | "dueToday" | "overdue";
@@ -10,7 +11,7 @@ export interface ReminderChannelLog {
   upcomingSentAt?: Date;
   /** Lembrete "vence hoje" — enviado uma única vez */
   dueTodaySentAt?: Date;
-  /** Data ("YYYY-MM-DD") do último lembrete diário de atraso enviado */
+  /** Data (\"YYYY-MM-DD\") do último lembrete diário de atraso enviado */
   lastOverdueReminderDate?: string;
 }
 
@@ -33,13 +34,28 @@ export interface MonthlyPaymentProps {
   year: number;
   /** Dia de vencimento copiado do aluno */
   dueDay: number;
-  /** Valor original da mensalidade (já com desconto de pontualidade) */
-  expectedValue: number;
-  /** Valor efetivamente pago (pode incluir juros ou desconto) */
+  /**
+   * Data civil de vencimento ("YYYY-MM-DD"), derivada de
+   * ano/mês/dueDay com o dia limitado ao último dia do mês
+   * (dia 31 em fevereiro vence dia 28/29).
+   */
+  dueDate: CivilDate;
+  /** Valor original da mensalidade em centavos (já com desconto de pontualidade) */
+  expectedValueCents: number;
+  /** @deprecated Valor legado em reais decimais (transição). */
+  expectedValue?: number;
+  /** Valor efetivamente pago, em centavos (pode incluir juros ou desconto) */
+  paidValueCents?: number;
+  /** @deprecated Valor pago legado em reais decimais (transição). */
   paidValue?: number;
   status: PaymentStatus;
+  /** Data civil do pagamento ("YYYY-MM-DD"). */
+  paidAtDate?: CivilDate;
+  /** @deprecated Instante legado do pagamento (transição). */
   paidAt?: Date;
-  /** Primeiro dia corrido em que o pagamento passou a estar atrasado (fixado uma única vez) */
+  /** Data civil do vencimento que originou o atraso (fixada uma única vez). */
+  overdueSinceDate?: CivilDate;
+  /** @deprecated Instante legado do início do atraso (transição). */
   overdueSince?: Date;
   /** Registro de lembretes já enviados por canal (WhatsApp/e-mail), para evitar reenvio no mesmo dia */
   reminders?: PaymentReminderLog;
@@ -53,15 +69,21 @@ export interface RegisterPaymentInput {
   studentId: string;
   month: number;
   year: number;
-  paidValue: number;
-  paidAt: Date;
+  paidValueCents: number;
+  paidAtDate: CivilDate;
   notes?: string;
 }
 
 export interface UpdatePaymentInput {
+  paidValueCents?: number;
+  /** @deprecated Valor pago legado em reais decimais (transição). */
   paidValue?: number;
+  paidAtDate?: CivilDate;
+  /** @deprecated Instante legado do pagamento (transição). */
   paidAt?: Date;
   status?: PaymentStatus;
+  overdueSinceDate?: CivilDate;
+  /** @deprecated Instante legado do início do atraso (transição). */
   overdueSince?: Date;
   reminders?: PaymentReminderLog;
   notes?: string;

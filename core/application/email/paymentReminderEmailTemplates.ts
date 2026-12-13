@@ -1,4 +1,6 @@
 import { MonthlyPayment, Student } from "../../domain/entities";
+import { formatCents } from "../money/money";
+import { formatCivilDateBR } from "../dates/civilDate";
 
 export interface RenderedEmail {
   subject: string;
@@ -6,19 +8,8 @@ export interface RenderedEmail {
   text: string;
 }
 
-function currency(value: number): string {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value);
-}
-
 function formatDueDate(payment: MonthlyPayment): string {
-  return new Date(
-    payment.year,
-    payment.month - 1,
-    payment.dueDay
-  ).toLocaleDateString("pt-BR", {
+  return formatCivilDateBR(payment.dueDate, {
     day: "2-digit",
     month: "long",
     year: "numeric",
@@ -84,7 +75,7 @@ export function buildUpcomingReminderEmail(
   payment: MonthlyPayment
 ): RenderedEmail {
   const subject = `Lembrete: mensalidade de ${student.name} vence em 2 dias`;
-  const value = currency(payment.expectedValue);
+  const value = formatCents(payment.expectedValueCents);
   const dueDate = formatDueDate(payment);
   const paragraphs = [
     `Olá, ${student.guardianName}!`,
@@ -109,7 +100,7 @@ export function buildDueTodayReminderEmail(
   payment: MonthlyPayment
 ): RenderedEmail {
   const subject = `Hoje é o vencimento da mensalidade de ${student.name}`;
-  const value = currency(payment.expectedValue);
+  const value = formatCents(payment.expectedValueCents);
   const paragraphs = [
     `Olá, ${student.guardianName}!`,
     `Hoje é o vencimento da mensalidade de ${student.name}, no valor de ${value}.`,
@@ -135,8 +126,8 @@ export function buildOverdueReminderEmail(
 ): RenderedEmail {
   const subject = `Mensalidade de ${student.name} em atraso`;
   const daysLate = payment.daysLate(now);
-  const amountDue = currency(payment.amountDue(now));
-  const expected = currency(payment.expectedValue);
+  const amountDue = formatCents(payment.amountDueCents(now));
+  const expected = formatCents(payment.expectedValueCents);
   const dueDate = formatDueDate(payment);
   const paragraphs = [
     `Olá, ${student.guardianName}!`,

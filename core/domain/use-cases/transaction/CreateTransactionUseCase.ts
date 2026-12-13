@@ -11,6 +11,7 @@ export class CreateTransactionUseCase {
     const transactionOrError = Transaction.create({
       id: crypto.randomUUID(),
       userId: data.userId,
+      valueCents: data.valueCents,
       value: data.value,
       type: data.type,
       status: data.status ?? "pending",

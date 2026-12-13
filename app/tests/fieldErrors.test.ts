@@ -185,7 +185,7 @@ describe("validateStudentEditForm", () => {
     schoolName: "Escola Municipal",
     grade: "Quinto Ano",
     classId: "turma-1",
-    monthlyPayment: 150,
+    monthlyPayment: "150,00",
     paymentDay: 10,
   };
 
@@ -197,7 +197,7 @@ describe("validateStudentEditForm", () => {
   it("rejeita mensalidade não positiva e dia inválido", () => {
     const errors = validateStudentEditForm({
       ...valid,
-      monthlyPayment: 0,
+      monthlyPayment: "0",
       paymentDay: 0,
     });
     expect(errors.monthlyPayment).toBeDefined();

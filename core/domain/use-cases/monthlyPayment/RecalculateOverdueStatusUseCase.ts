@@ -1,13 +1,18 @@
-import { differenceInCalendarDays } from "date-fns";
 import { MonthlyPayment } from "../../entities";
 import { Result, AppError } from "../../../errors";
 import { MonthlyPaymentRepository } from "../../../types/entities";
+import {
+  compareCivilDates,
+  todayCivil,
+} from "../../../application/dates/civilDate";
 
 /**
  * Transiciona registros "pending" cujo vencimento já passou para "overdue",
- * fixando `overdueSince` (= data do vencimento) uma única vez. Nunca altera
- * registros já "overdue" ou "paid" — é isso que faz a multa (calculada a
- * partir de `overdueSince`) acumular corretamente mês a mês.
+ * fixando `overdueSinceDate` (= data civil do vencimento) uma única vez.
+ * Nunca altera registros já "overdue" ou "paid" — é isso que faz a multa
+ * (calculada a partir de `overdueSinceDate`) acumular corretamente mês a
+ * mês. A comparação usa datas civis em America/Fortaleza: no dia do
+ * vencimento o pagamento ainda está pendente; atrasa no dia seguinte.
  */
 export class RecalculateOverdueStatusUseCase {
   constructor(private readonly repo: MonthlyPaymentRepository) {}
@@ -17,15 +22,15 @@ export class RecalculateOverdueStatusUseCase {
     now: Date = new Date()
   ): Promise<Result<void>> {
     try {
+      const today = todayCivil(now);
       for (const payment of payments) {
         if (payment.status !== "pending") continue;
 
-        const dueDate = new Date(payment.year, payment.month - 1, payment.dueDay);
-        if (differenceInCalendarDays(now, dueDate) <= 0) continue;
+        if (compareCivilDates(today, payment.dueDate) <= 0) continue;
 
         await this.repo.update(payment.id, {
           status: "overdue",
-          overdueSince: dueDate,
+          overdueSinceDate: payment.dueDate,
         });
       }
       return Result.success(undefined);

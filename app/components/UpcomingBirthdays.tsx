@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useStudent } from "../contexts/StudentsContext";
 import { Cake } from "lucide-react";
+import { formatCivilDateBR } from "@/core/application/dates/civilDate";
 
 export default function UpcomingBirthdays() {
   const { upcomingBirthdays } = useStudent();
@@ -43,10 +44,10 @@ export default function UpcomingBirthdays() {
 
               <div className="text-right">
                 <p className="font-medium text-slate-800">
-                  {b.nextBirthday.toLocaleDateString("pt-BR")}
+                  {formatCivilDateBR(b.nextBirthday)}
                 </p>
                 <p className="text-sm text-slate-500">
-                  {b.nextBirthday.toLocaleDateString("pt-BR", {
+                  {formatCivilDateBR(b.nextBirthday, {
                     weekday: "long",
                   })}
                 </p>

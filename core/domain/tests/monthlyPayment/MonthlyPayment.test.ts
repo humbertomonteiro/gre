@@ -9,7 +9,8 @@ function makePayment(overrides: Partial<MonthlyPaymentProps> = {}) {
     month: 3,
     year: 2026,
     dueDay: 10,
-    expectedValue: 200,
+    dueDate: "2026-03-10",
+    expectedValueCents: 20000,
     status: "pending",
     createdAt: new Date(),
     ...overrides,
@@ -28,7 +29,8 @@ describe("MonthlyPayment Entity", () => {
       month: 3,
       year: 2026,
       dueDay: 10,
-      expectedValue: 200,
+    dueDate: "2026-03-10",
+      expectedValueCents: 20000,
       status: "pending",
       createdAt: new Date(),
     });
@@ -39,23 +41,23 @@ describe("MonthlyPayment Entity", () => {
 
   describe("cálculo da multa por atraso", () => {
     it("calculateMonthsLate/calculateAmountDue seguem a regra de +R$20 por mês corrido em aberto", () => {
-      const overdueSince = new Date(2026, 0, 10); // venceu em 10/01/2026
+      const overdueSince = new Date(Date.UTC(2026, 0, 10, 12)); // venceu em 10/01/2026
 
       // Mesmo mês do vencimento → 1º mês de atraso → +20
       expect(
-        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(2026, 0, 20))
+        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(Date.UTC(2026, 0, 20, 12)))
       ).toBe(1);
       expect(MonthlyPayment.calculateAmountDue(200, 1)).toBe(220);
 
       // Virou para fevereiro ainda em aberto → 2º mês → +40
       expect(
-        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(2026, 1, 5))
+        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(Date.UTC(2026, 1, 5, 12)))
       ).toBe(2);
       expect(MonthlyPayment.calculateAmountDue(200, 2)).toBe(240);
 
       // Virou para março ainda em aberto → 3º mês → +60
       expect(
-        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(2026, 2, 1))
+        MonthlyPayment.calculateMonthsLate(overdueSince, new Date(Date.UTC(2026, 2, 1, 12)))
       ).toBe(3);
       expect(MonthlyPayment.calculateAmountDue(200, 3)).toBe(260);
     });
@@ -63,20 +65,20 @@ describe("MonthlyPayment Entity", () => {
     it("amountDue() reflete a multa acumulada para um pagamento overdue", () => {
       const payment = makePayment({
         status: "overdue",
-        overdueSince: new Date(2026, 0, 10),
+        overdueSinceDate: "2026-01-10",
       });
 
-      expect(payment.amountDue(new Date(2026, 2, 1))).toBe(260);
-      expect(payment.monthsLate(new Date(2026, 2, 1))).toBe(3);
+      expect(payment.amountDue(new Date(Date.UTC(2026, 2, 1, 12)))).toBe(260);
+      expect(payment.monthsLate(new Date(Date.UTC(2026, 2, 1, 12)))).toBe(3);
     });
 
     it("daysLate() conta os dias corridos desde overdueSince", () => {
       const payment = makePayment({
         status: "overdue",
-        overdueSince: new Date(2026, 2, 10),
+        overdueSinceDate: "2026-03-10",
       });
 
-      expect(payment.daysLate(new Date(2026, 2, 15))).toBe(5);
+      expect(payment.daysLate(new Date(Date.UTC(2026, 2, 15, 12)))).toBe(5);
     });
 
     it("daysLate/monthsLate/amountDue retornam neutro quando não está atrasado", () => {
@@ -85,7 +87,7 @@ describe("MonthlyPayment Entity", () => {
       expect(pending.monthsLate()).toBe(0);
       expect(pending.amountDue()).toBe(200);
 
-      const paid = makePayment({ status: "paid", paidValue: 180 });
+      const paid = makePayment({ status: "paid", paidValueCents: 18000 });
       expect(paid.amountDue()).toBe(180);
     });
   });
@@ -93,7 +95,7 @@ describe("MonthlyPayment Entity", () => {
   describe("determineReminderType", () => {
     it("retorna 'upcoming' exatamente 2 dias antes do vencimento", () => {
       const payment = makePayment({ dueDay: 17, status: "pending" });
-      expect(payment.determineReminderType(new Date(2026, 2, 15))).toBe(
+      expect(payment.determineReminderType(new Date(Date.UTC(2026, 2, 15, 12)))).toBe(
         "upcoming"
       );
     });
@@ -102,16 +104,16 @@ describe("MonthlyPayment Entity", () => {
       const payment = makePayment({
         dueDay: 17,
         status: "pending",
-        reminders: { upcomingSentAt: new Date(2026, 2, 15) },
+        reminders: { upcomingSentAt: new Date(Date.UTC(2026, 2, 15, 12)) },
       });
       expect(
-        payment.determineReminderType(new Date(2026, 2, 15))
+        payment.determineReminderType(new Date(Date.UTC(2026, 2, 15, 12)))
       ).toBeNull();
     });
 
     it("retorna 'dueToday' no dia do vencimento", () => {
       const payment = makePayment({ dueDay: 15, status: "pending" });
-      expect(payment.determineReminderType(new Date(2026, 2, 15))).toBe(
+      expect(payment.determineReminderType(new Date(Date.UTC(2026, 2, 15, 12)))).toBe(
         "dueToday"
       );
     });
@@ -119,9 +121,9 @@ describe("MonthlyPayment Entity", () => {
     it("retorna 'overdue' uma vez por dia enquanto o pagamento estiver atrasado", () => {
       const payment = makePayment({
         status: "overdue",
-        overdueSince: new Date(2026, 2, 10),
+        overdueSinceDate: "2026-03-10",
       });
-      expect(payment.determineReminderType(new Date(2026, 2, 15))).toBe(
+      expect(payment.determineReminderType(new Date(Date.UTC(2026, 2, 15, 12)))).toBe(
         "overdue"
       );
     });
@@ -129,26 +131,26 @@ describe("MonthlyPayment Entity", () => {
     it("não reenvia o lembrete de atraso no mesmo dia", () => {
       const payment = makePayment({
         status: "overdue",
-        overdueSince: new Date(2026, 2, 10),
+        overdueSinceDate: "2026-03-10",
         reminders: { lastOverdueReminderDate: "2026-03-15" },
       });
       expect(
-        payment.determineReminderType(new Date(2026, 2, 15))
+        payment.determineReminderType(new Date(Date.UTC(2026, 2, 15, 12)))
       ).toBeNull();
     });
 
     it("retorna null para pagamentos já pagos", () => {
-      const payment = makePayment({ status: "paid", paidValue: 200 });
-      expect(payment.determineReminderType(new Date(2026, 2, 15))).toBeNull();
+      const payment = makePayment({ status: "paid", paidValueCents: 20000 });
+      expect(payment.determineReminderType(new Date(Date.UTC(2026, 2, 15, 12)))).toBeNull();
     });
 
     it("canais são independentes: WhatsApp já enviado não bloqueia o e-mail", () => {
       const payment = makePayment({
         status: "overdue",
-        overdueSince: new Date(2026, 2, 10),
+        overdueSinceDate: "2026-03-10",
         reminders: { lastOverdueReminderDate: "2026-03-15" },
       });
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       expect(payment.determineReminderType(now, "whatsapp")).toBeNull();
       expect(payment.determineReminderType(now, "email")).toBe("overdue");
     });
@@ -157,9 +159,9 @@ describe("MonthlyPayment Entity", () => {
       const payment = makePayment({
         dueDay: 17,
         status: "pending",
-        reminders: { email: { upcomingSentAt: new Date(2026, 2, 15) } },
+        reminders: { email: { upcomingSentAt: new Date(Date.UTC(2026, 2, 15, 12)) } },
       });
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       expect(payment.determineReminderType(now, "email")).toBeNull();
       expect(payment.determineReminderType(now, "whatsapp")).toBe("upcoming");
     });

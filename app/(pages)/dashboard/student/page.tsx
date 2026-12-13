@@ -15,6 +15,7 @@ import StudentCard from "@/app/components/StudentCard";
 import { CardGridSkeleton } from "@/app/components/feedback/Skeleton";
 import EmptyState from "@/app/components/feedback/EmptyState";
 import ErrorState from "@/app/components/feedback/ErrorState";
+import { compareCivilDates, todayCivil } from "@/core/application/dates/civilDate";
 
 type StatusFilter = "all" | "active" | "pending";
 
@@ -24,8 +25,8 @@ export default function StudentsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [retrying, setRetrying] = useState(false);
 
-  const isActive = (supportStartDate: Date | string) =>
-    new Date(supportStartDate) <= new Date();
+  const isActive = (supportStartDate: string) =>
+    compareCivilDates(supportStartDate, todayCivil()) <= 0;
 
   const filteredStudents = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();

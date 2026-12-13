@@ -7,7 +7,7 @@ describe("Student Entity", () => {
     id: "1",
     userId: "user-123",
     name: "João Silva",
-    birthDate: new Date("2010-05-10"),
+    birthDate: "2010-05-10",
     classId: "class-1",
     grade: "Sétimo Ano",
     schoolName: "Escola Modelo",
@@ -17,8 +17,8 @@ describe("Student Entity", () => {
     cognitiveDifficulty: "Nenhuma",
     reportHistory: [],
     healthProfile: { allergies: [], medications: [] },
-    supportStartDate: new Date("2020-01-01"),
-    monthlyPayment: 500,
+    supportStartDate: "2020-01-01",
+    monthlyPaymentCents: 50000,
     paymentDay: 10,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -43,7 +43,7 @@ describe("Student Entity", () => {
   });
 
   it("deve retornar erro se a mensalidade for menor ou igual a zero", () => {
-    const props = { ...validStudentProps, monthlyPayment: 0 };
+    const props = { ...validStudentProps, monthlyPaymentCents: 0 };
     const result = Student.create(props);
 
     expect(result.isSuccess).toBe(false);
@@ -207,7 +207,7 @@ describe("Student Entity", () => {
       expect(dto.schoolDifficulty).toBeNull();
       expect(dto.guardianDataConsent?.granted).toBe(false);
       expect(dto.name).toBe(validStudentProps.name);
-      expect(dto.monthlyPayment).toBe(validStudentProps.monthlyPayment);
+      expect(dto.monthlyPaymentCents).toBe(validStudentProps.monthlyPaymentCents);
     });
 
     it("não permite gravar dados de saúde sem consentimento", () => {

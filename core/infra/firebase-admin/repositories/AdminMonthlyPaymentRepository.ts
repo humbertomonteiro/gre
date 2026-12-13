@@ -33,7 +33,7 @@ export class AdminMonthlyPaymentRepository implements MonthlyPaymentRepository {
     await getAdminDb()
       .collection(COLLECTION)
       .doc(id)
-      .update({ ...input, updatedAt: new Date() });
+      .update({ ...MonthlyPayment.normalizeUpdate(input), updatedAt: new Date() });
   }
 
   async findByUserAndMonth(

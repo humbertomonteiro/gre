@@ -1,5 +1,6 @@
 import { Student } from "../../../core/domain/entities";
 import { TransactionStatus } from "./TransactionTypes";
+import { CivilDate } from "../../application/dates/civilDate";
 
 export const GRADES = [
   "Infantil 4",
@@ -21,9 +22,13 @@ export interface HealthProfile {
 }
 
 export interface PaymentHistory {
-  date: Date;
+  /** Data civil do pagamento ("YYYY-MM-DD"). */
+  date: CivilDate;
   status: TransactionStatus;
-  value: number;
+  /** Valor em centavos inteiros. */
+  valueCents: number;
+  /** @deprecated Valor legado em reais decimais (transição). */
+  value?: number;
 }
 
 /**
@@ -72,7 +77,8 @@ export interface StudentProps {
   classId: string;
 
   name: string;
-  birthDate: Date;
+  /** Data de nascimento como data civil ("YYYY-MM-DD"). */
+  birthDate: CivilDate;
   grade: Grade;
   schoolName: string;
   guardianName: string;
@@ -91,9 +97,13 @@ export interface StudentProps {
   schoolDifficulty?: string[] | null;
   healthProfile?: HealthProfile | null;
   reportHistory?: string[];
-  supportStartDate: Date;
+  /** Início do atendimento como data civil ("YYYY-MM-DD"). */
+  supportStartDate: CivilDate;
 
-  monthlyPayment: number;
+  /** Mensalidade em centavos inteiros (fonte da verdade). */
+  monthlyPaymentCents: number;
+  /** @deprecated Mensalidade legada em reais decimais (transição). */
+  monthlyPayment?: number;
   paymentDay: number;
   paymentHistory?: PaymentHistory[];
 
@@ -105,14 +115,17 @@ export interface CreateStudentDTO {
   userId: string;
   classId: string;
   name: string;
-  birthDate: Date;
+  birthDate: CivilDate;
   grade: Grade;
   schoolName: string;
   guardianName: string;
   phone: string;
-  monthlyPayment: number;
+  /** Mensalidade em centavos inteiros. */
+  monthlyPaymentCents: number;
+  /** @deprecated Mensalidade legada em reais decimais (transição). */
+  monthlyPayment?: number;
   paymentDay: number;
-  supportStartDate: Date;
+  supportStartDate: CivilDate;
 
   guardianEmail?: string | null;
   guardianEmailConsent?: GuardianEmailConsent | null;

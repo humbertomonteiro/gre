@@ -10,7 +10,8 @@ function makePayment(overrides: Partial<MonthlyPaymentProps> = {}) {
     month: 3,
     year: 2026,
     dueDay: 10,
-    expectedValue: 200,
+    dueDate: "2026-03-10",
+    expectedValueCents: 20000,
     status: "pending",
     createdAt: new Date(),
     ...overrides,
@@ -37,7 +38,7 @@ describe("RecalculateOverdueStatusUseCase", () => {
 
   it("transiciona pending para overdue quando o vencimento já passou, fixando overdueSince", async () => {
     const payment = makePayment({ dueDay: 10 });
-    const now = new Date(2026, 2, 15); // venceu dia 10/03, hoje é 15/03
+    const now = new Date(Date.UTC(2026, 2, 15, 12)); // venceu dia 10/03, hoje é 15/03
 
     const useCase = new RecalculateOverdueStatusUseCase(mockRepo);
     await useCase.execute([payment], now);
@@ -45,14 +46,14 @@ describe("RecalculateOverdueStatusUseCase", () => {
     expect(mockRepo.update).toHaveBeenCalledTimes(1);
     expect(mockRepo.update).toHaveBeenCalledWith("p1", {
       status: "overdue",
-      overdueSince: new Date(2026, 2, 10),
+      overdueSinceDate: "2026-03-10",
     });
   });
 
   it("não altera pagamento pending cujo vencimento ainda não chegou (nem no próprio dia)", async () => {
     const aindaNaoVenceu = makePayment({ dueDay: 20 });
     const venceHoje = makePayment({ id: "p2", dueDay: 15 });
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
 
     const useCase = new RecalculateOverdueStatusUseCase(mockRepo);
     await useCase.execute([aindaNaoVenceu, venceHoje], now);
@@ -61,13 +62,13 @@ describe("RecalculateOverdueStatusUseCase", () => {
   });
 
   it("nunca altera pagamentos já 'paid' ou já 'overdue' (preserva overdueSince fixado)", async () => {
-    const paid = makePayment({ status: "paid", paidValue: 200, paidAt: new Date() });
+    const paid = makePayment({ status: "paid", paidValueCents: 20000, paidAtDate: "2026-03-15" });
     const overdue = makePayment({
       id: "p2",
       status: "overdue",
-      overdueSince: new Date(2026, 0, 1),
+      overdueSinceDate: "2026-01-01",
     });
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
 
     const useCase = new RecalculateOverdueStatusUseCase(mockRepo);
     await useCase.execute([paid, overdue], now);

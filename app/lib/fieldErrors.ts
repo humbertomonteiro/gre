@@ -1,4 +1,10 @@
 import { StudentError } from "@/core/errors/StudentError";
+import { parseMoneyInput } from "@/core/application/money/money";
+import {
+  compareCivilDates,
+  isCivilDate,
+  todayCivil,
+} from "@/core/application/dates/civilDate";
 
 /**
  * Erros de validação por campo: mapeamento dos erros de domínio para
@@ -61,6 +67,10 @@ export function studentFieldError(
       return { field: "dataConsent", message };
     case "age":
       return { field: "birthDate", message };
+    case "birthDate":
+      return { field: "birthDate", message };
+    case "supportStartDate":
+      return { field: "supportStartDate", message };
     case "dates":
       return {
         field: message.toLowerCase().includes("nascimento")
@@ -129,11 +139,8 @@ export const STUDENT_FORM_ORDER = [
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function isFutureDate(value: string): boolean {
-  if (!value) return false;
-  const date = new Date(`${value}T00:00:00`);
-  const today = new Date();
-  today.setHours(23, 59, 59, 999);
-  return date > today;
+  if (!isCivilDate(value)) return false;
+  return compareCivilDates(value, todayCivil()) > 0;
 }
 
 export function validateStudentForm(values: StudentFormValues): FieldErrors {
@@ -181,8 +188,8 @@ export function validateStudentForm(values: StudentFormValues): FieldErrors {
     errors.classId = "Selecione uma turma.";
   }
 
-  const payment = Number.parseFloat(values.monthlyPayment.replace(",", "."));
-  if (!values.monthlyPayment.trim() || Number.isNaN(payment) || payment <= 0) {
+  const paymentCents = parseMoneyInput(values.monthlyPayment);
+  if (paymentCents === null || paymentCents <= 0) {
     errors.monthlyPayment = "Informe uma mensalidade maior que zero.";
   }
 
@@ -233,11 +240,11 @@ export const PAYMENT_FORM_ORDER = ["paidValue", "paidAt"];
 
 export function validatePaymentForm(values: PaymentFormValues): FieldErrors {
   const errors: FieldErrors = {};
-  const value = Number.parseFloat(values.paidValue.replace(",", "."));
-  if (!values.paidValue.trim() || Number.isNaN(value) || value <= 0) {
+  const valueCents = parseMoneyInput(values.paidValue);
+  if (valueCents === null || valueCents <= 0) {
     errors.paidValue = "Informe um valor válido maior que zero.";
   }
-  if (!values.paidAt) {
+  if (!values.paidAt || !isCivilDate(values.paidAt)) {
     errors.paidAt = "Informe a data do pagamento.";
   }
   return errors;
@@ -251,7 +258,8 @@ export interface StudentEditFormValues {
   schoolName: string;
   grade: string;
   classId: string;
-  monthlyPayment: number;
+  /** Mensalidade como texto monetário pt-BR (ex.: "1.234,56"). */
+  monthlyPayment: string;
   paymentDay: number;
 }
 
@@ -309,7 +317,8 @@ export function validateStudentEditForm(
     errors.classId = "Selecione uma turma.";
   }
 
-  if (!(values.monthlyPayment > 0)) {
+  const editPaymentCents = parseMoneyInput(values.monthlyPayment);
+  if (editPaymentCents === null || editPaymentCents <= 0) {
     errors.monthlyPayment = "Informe uma mensalidade maior que zero.";
   }
 

@@ -12,6 +12,8 @@ import { useStudent } from "../contexts/StudentsContext";
 import { makeDeleteStudentUseCase } from "@/core/main/factories/student/makeDeleteStudentUseCase";
 import { useToast } from "./feedback/Toast";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
+import { formatCents } from "@/core/application/money/money";
+import { compareCivilDates, formatCivilDateBR, todayCivil } from "@/core/application/dates/civilDate";
 
 // ─── Modal de confirmação de exclusão ────────────────────────────────────────
 
@@ -139,13 +141,11 @@ export default function StudentCard({ student }: { student: Student }) {
     }
   };
 
-  const formatCurrency = (value: number) =>
-    new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
+  const formatCurrency = (cents: number) => formatCents(cents);
 
-  const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString("pt-BR");
+  const formatDate = (date: string) => formatCivilDateBR(date);
 
-  const isActive = new Date(student.supportStartDate) <= new Date();
+  const isActive = compareCivilDates(student.supportStartDate, todayCivil()) <= 0;
 
   return (
     <>
@@ -227,7 +227,7 @@ export default function StudentCard({ student }: { student: Student }) {
             )}
           </div>
           <span className="text-sm font-semibold text-slate-800">
-            {formatCurrency(student.monthlyPayment)}
+            {formatCurrency(student.monthlyPaymentCents)}
           </span>
         </div>
 

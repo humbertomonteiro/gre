@@ -1,4 +1,5 @@
 import { MonthlyPayment, Student } from "../../entities";
+import { dueDateFor } from "../../../application/dates/civilDate";
 import { Result, AppError } from "../../../errors";
 import { MonthlyPaymentRepository } from "../../../types/entities";
 
@@ -31,7 +32,8 @@ export class EnsureMonthlyPaymentRecordsUseCase {
           month,
           year,
           dueDay: student.paymentDay,
-          expectedValue: student.monthlyPayment,
+          dueDate: dueDateFor(year, month, student.paymentDay),
+          expectedValueCents: student.monthlyPaymentCents,
           status: "pending",
           createdAt: new Date(),
         });

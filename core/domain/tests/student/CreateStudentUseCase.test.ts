@@ -19,15 +19,15 @@ describe("CreateStudentUseCase", () => {
     id: "1",
     userId: "user-123",
     name: "João da Silva",
-    birthDate: new Date("2015-06-10"),
+    birthDate: "2015-06-10",
     classId: "class-1",
     grade: GRADES[2], // "Primeiro Ano"
     schoolName: "Escola Alegria",
     guardianName: "Maria Silva",
     phone: "(11) 99999-9999",
-    monthlyPayment: 800,
+    monthlyPaymentCents: 80000,
     paymentDay: 10,
-    supportStartDate: new Date("2024-01-01"),
+    supportStartDate: "2024-01-01",
     guardianDataConsent: {
       granted: true,
       at: "2026-12-13T10:00:00.000Z",
@@ -79,10 +79,11 @@ describe("CreateStudentUseCase", () => {
   });
 
   it("deve retornar erro se a data de nascimento for futura", async () => {
-    const futureDate = new Date();
-    futureDate.setFullYear(futureDate.getFullYear() + 2);
-
-    const invalidData = { ...validStudentData, birthDate: futureDate };
+    const futureYear = new Date().getFullYear() + 2;
+    const invalidData = {
+      ...validStudentData,
+      birthDate: `${futureYear}-06-10`,
+    };
 
     const result = await useCase.execute(invalidData);
 

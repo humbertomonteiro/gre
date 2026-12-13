@@ -33,6 +33,52 @@ service cloud.firestore {
       return ownsExisting();
     }
 
+    // Dinheiro em centavos inteiros e datas civis ("YYYY-MM-DD"):
+    // quando os campos novos estão presentes, precisam ser válidos.
+    // Os campos legados (decimais/timestamps) continuam aceitos
+    // durante a transição — o app lê os dois formatos e a migração
+    // (scripts/migrate-money-dates.mjs) converte os documentos.
+    function validCents(data, field, minValue) {
+      return !(field in data)
+        || (data[field] is int
+          && data[field] >= minValue
+          && data[field] <= 100000000000);
+    }
+
+    function validCivilDate(data, field) {
+      return !(field in data)
+        || (data[field] is string
+          && data[field].matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    // Campos de data que nasceram como timestamp: aceitam o formato
+    // legado (timestamp) ou o civil, nunca outro tipo.
+    function validCivilOrTimestamp(data, field) {
+      return !(field in data)
+        || data[field] is timestamp
+        || (data[field] is string
+          && data[field].matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    function validStudentMoneyDates(data) {
+      return validCents(data, 'monthlyPaymentCents', 1)
+        && validCivilOrTimestamp(data, 'birthDate')
+        && validCivilOrTimestamp(data, 'supportStartDate');
+    }
+
+    function validMonthlyPaymentMoneyDates(data) {
+      return validCents(data, 'expectedValueCents', 1)
+        && validCents(data, 'paidValueCents', 0)
+        && validCivilDate(data, 'dueDate')
+        && validCivilDate(data, 'paidAtDate')
+        && validCivilDate(data, 'overdueSinceDate');
+    }
+
+    function validTransactionMoneyDates(data) {
+      return validCents(data, 'valueCents', 1)
+        && validCivilOrTimestamp(data, 'date');
+    }
+
     // Perfil do professor: o id do documento é o UID.
     match /users/{uid} {
       allow get: if isSignedIn() && request.auth.uid == uid;
@@ -54,8 +100,8 @@ service cloud.firestore {
       // em vez de erro de permissão (ids são UUIDs; nenhum dado vaza).
       allow get: if resource == null || ownerOnly();
       allow list: if ownerOnly();
-      allow create: if ownsIncoming();
-      allow update: if ownerOnly() && ownsIncoming();
+      allow create: if ownsIncoming() && validStudentMoneyDates(request.resource.data);
+      allow update: if ownerOnly() && ownsIncoming() && validStudentMoneyDates(request.resource.data);
       allow delete: if ownerOnly();
     }
 
@@ -71,8 +117,8 @@ service cloud.firestore {
     match /repositories/{docId} {
       allow get: if resource == null || ownerOnly();
       allow list: if ownerOnly();
-      allow create: if ownsIncoming();
-      allow update: if ownerOnly() && ownsIncoming();
+      allow create: if ownsIncoming() && validTransactionMoneyDates(request.resource.data);
+      allow update: if ownerOnly() && ownsIncoming() && validTransactionMoneyDates(request.resource.data);
       allow delete: if ownerOnly();
     }
 
@@ -87,8 +133,8 @@ service cloud.firestore {
     match /monthlyPayments/{docId} {
       allow get: if resource == null || ownerOnly();
       allow list: if ownerOnly();
-      allow create: if ownsIncoming();
-      allow update: if ownerOnly() && ownsIncoming();
+      allow create: if ownsIncoming() && validMonthlyPaymentMoneyDates(request.resource.data);
+      allow update: if ownerOnly() && ownsIncoming() && validMonthlyPaymentMoneyDates(request.resource.data);
       allow delete: if ownerOnly();
     }
 

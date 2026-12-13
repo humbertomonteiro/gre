@@ -13,13 +13,13 @@ function makeStudent(overrides: Record<string, unknown> = {}) {
     userId: "user-1",
     classId: "class-1",
     name: "Ana Clara",
-    birthDate: new Date("2015-01-01"),
+    birthDate: "2015-01-01",
     grade: GRADES[0],
     schoolName: "Escola",
     guardianName: "Maria Clara",
     phone: "11999999999",
-    supportStartDate: new Date("2024-01-01"),
-    monthlyPayment: 200,
+    supportStartDate: "2024-01-01",
+    monthlyPaymentCents: 20000,
     paymentDay: 10,
     ...overrides,
   });
@@ -35,7 +35,8 @@ function makePayment(overrides: Record<string, unknown> = {}) {
     month: 3,
     year: 2026,
     dueDay: 10,
-    expectedValue: 200,
+    dueDate: "2026-03-10",
+    expectedValueCents: 20000,
     status: "pending",
     createdAt: new Date(),
     ...overrides,
@@ -67,12 +68,12 @@ describe("templates de e-mail de cobrança", () => {
   it("overdue: valor atualizado com multa e dias de atraso", () => {
     const payment = makePayment({
       status: "overdue",
-      overdueSince: new Date(2026, 2, 10),
+      overdueSinceDate: "2026-03-10",
     });
     const email = buildOverdueReminderEmail(
       makeStudent(),
       payment,
-      new Date(2026, 2, 15)
+      new Date(Date.UTC(2026, 2, 15, 12))
     );
 
     // 5 dias de atraso, 1 mês corrido → 200 + 20 = 220.

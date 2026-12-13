@@ -18,6 +18,13 @@ import { useUser } from "./UserContext";
 import { useStudent } from "./StudentsContext";
 import { Student } from "@/core/domain/entities";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
+import {
+  CivilDate,
+  compareCivilDates,
+  dueDateFor,
+  parseCivilDate,
+  todayCivil,
+} from "@/core/application/dates/civilDate";
 
 // ─── tipos exportados ─────────────────────────────────────────────────────────
 
@@ -26,14 +33,16 @@ export interface StudentPaymentView {
   payment: MonthlyPaymentProps | null; // null = sem registro no Firestore
   /** Status calculado: usa o do registro se existir, senão calcula pela data */
   computedStatus: PaymentStatus | "future";
-  dueDate: Date;
-  expectedValue: number;
+  /** Data civil de vencimento ("YYYY-MM-DD"), com o dia limitado ao mês. */
+  dueDate: CivilDate;
+  /** Valor esperado em centavos inteiros. */
+  expectedValueCents: number;
   /** Dias corridos em atraso (0 se não estiver atrasado ou sem registro) */
   daysLate: number;
   /** Meses corridos em atraso, usado no cálculo da multa (0 se não estiver atrasado) */
   monthsLate: number;
-  /** Valor atualmente devido (já com a multa por atraso, quando aplicável) */
-  amountDue: number;
+  /** Valor atualmente devido em centavos (já com a multa por atraso, quando aplicável) */
+  amountDueCents: number;
 }
 
 interface MonthlyPaymentContextType {
@@ -54,8 +63,8 @@ interface MonthlyPaymentContextType {
   // ações
   registerPayment: (
     student: Student,
-    paidValue: number,
-    paidAt: Date,
+    paidValueCents: number,
+    paidAtDate: CivilDate,
     notes?: string
   ) => Promise<{ error?: string }>;
   updatePayment: (
@@ -80,19 +89,17 @@ function computeStatus(
 ): PaymentStatus | "future" {
   if (payment) return payment.status;
 
-  const now = new Date();
-  const nowY = now.getFullYear();
-  const nowM = now.getMonth() + 1; // 1-12
-  const nowD = now.getDate();
+  const today = todayCivil();
+  const todayParts = parseCivilDate(today)!;
+  const dueDate = dueDateFor(year, month, dueDay);
 
   // mês futuro
-  if (year > nowY || (year === nowY && month > nowM)) return "future";
+  if (year > todayParts.year || (year === todayParts.year && month > todayParts.month))
+    return "future";
 
-  // mês/ano passado completo
-  if (year < nowY || (year === nowY && month < nowM)) return "overdue";
-
-  // mês atual
-  if (nowD >= dueDay) return "overdue";
+  // Sem registro: vencido quando hoje alcançou o vencimento
+  // (comportamento anterior da tela, preservado).
+  if (compareCivilDates(today, dueDate) >= 0) return "overdue";
   return "pending";
 }
 
@@ -103,8 +110,9 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   const { students } = useStudent();
 
   const [now] = useState(() => new Date());
-  const [viewMonth, setViewMonth] = useState(now.getMonth() + 1);
-  const [viewYear, setViewYear] = useState(now.getFullYear());
+  const [todayParts] = useState(() => parseCivilDate(todayCivil(now))!);
+  const [viewMonth, setViewMonth] = useState(todayParts.month);
+  const [viewYear, setViewYear] = useState(todayParts.year);
   const [records, setRecords] = useState<MonthlyPayment[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -161,16 +169,16 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
         const payment = record?.toDTO() ?? null;
         const dueDay = student.paymentDay;
         const computedStatus = computeStatus(payment, viewMonth, viewYear, dueDay);
-        const dueDate = new Date(viewYear, viewMonth - 1, dueDay);
+        const dueDate = dueDateFor(viewYear, viewMonth, dueDay);
         return {
           student,
           payment,
           computedStatus,
           dueDate,
-          expectedValue: student.monthlyPayment,
+          expectedValueCents: student.monthlyPaymentCents,
           daysLate: record?.daysLate() ?? 0,
           monthsLate: record?.monthsLate() ?? 0,
-          amountDue: record?.amountDue() ?? student.monthlyPayment,
+          amountDueCents: record?.amountDueCents() ?? student.monthlyPaymentCents,
         };
       })
       .sort((a, b) => a.student.paymentDay - b.student.paymentDay);
@@ -183,16 +191,14 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   );
 
   const pendingTodayItems = useMemo(() => {
-    const todayDay = now.getDate();
+    const today = todayCivil(now);
     const isCurrentMonth =
-      viewMonth === now.getMonth() + 1 && viewYear === now.getFullYear();
+      viewMonth === todayParts.month && viewYear === todayParts.year;
     if (!isCurrentMonth) return [];
     return monthView.filter(
-      (v) =>
-        v.computedStatus === "pending" &&
-        v.student.paymentDay === todayDay
+      (v) => v.computedStatus === "pending" && v.dueDate === today
     );
-  }, [monthView, viewMonth, viewYear, now]);
+  }, [monthView, viewMonth, viewYear, now, todayParts]);
 
   // ── navegação ────────────────────────────────────────────────────────────
   const goToPrevMonth = () => {
@@ -216,8 +222,8 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   // ── ações ────────────────────────────────────────────────────────────────
   const registerPayment = async (
     student: Student,
-    paidValue: number,
-    paidAt: Date,
+    paidValueCents: number,
+    paidAtDate: CivilDate,
     notes?: string
   ): Promise<{ error?: string }> => {
     if (!user?.id) return { error: "Usuário não autenticado" };
@@ -227,8 +233,8 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     const props: MonthlyPaymentProps = existingRecord
       ? {
           ...existingRecord.toDTO(),
-          paidValue,
-          paidAt,
+          paidValueCents,
+          paidAtDate,
           notes: notes ?? existingRecord.notes,
           status: "paid",
           updatedAt: new Date(),
@@ -240,9 +246,10 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
           month: viewMonth,
           year: viewYear,
           dueDay: student.paymentDay,
-          expectedValue: student.monthlyPayment,
-          paidValue,
-          paidAt,
+          dueDate: dueDateFor(viewYear, viewMonth, student.paymentDay),
+          expectedValueCents: student.monthlyPaymentCents,
+          paidValueCents,
+          paidAtDate,
           notes,
           status: "paid",
           createdAt: new Date(),
@@ -305,7 +312,8 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
       month: viewMonth,
       year: viewYear,
       dueDay: student.paymentDay,
-      expectedValue: student.monthlyPayment,
+      dueDate: dueDateFor(viewYear, viewMonth, student.paymentDay),
+      expectedValueCents: student.monthlyPaymentCents,
       status: "overdue",
       createdAt: new Date(),
     };

@@ -22,10 +22,10 @@ describe("CreateTransactionUseCase", () => {
   const validTransactionData: TransactionProps = {
     id: "teste",
     userId: "student-1",
-    value: 100,
+    valueCents: 10000,
     status: "pending",
     type: "income" as const,
-    date: new Date(),
+    date: "2026-03-15",
     description: "Mensalidade",
   };
 
@@ -38,7 +38,7 @@ describe("CreateTransactionUseCase", () => {
   });
 
   it("should return error if transaction creation fails", async () => {
-    const invalidData = { ...validTransactionData, value: 0 };
+    const invalidData = { ...validTransactionData, valueCents: 0 };
 
     const result = await useCase.execute(invalidData);
 

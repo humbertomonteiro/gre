@@ -8,6 +8,8 @@ export type StudentErrorFild =
   | "grade"
   | "phone"
   | "dates"
+  | "birthDate"
+  | "supportStartDate"
   | "healthProfile"
   | "guardianName"
   | "schoolName"
