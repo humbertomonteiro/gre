@@ -42,6 +42,7 @@ import { downloadJson } from "@/app/lib/downloadJson";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Modal from "./ui/Modal";
+import PortalAccessSection from "./PortalAccessSection";
 import FormField, { inputClassName } from "./ui/FormField";
 import SubmitButton from "./ui/SubmitButton";
 import { ListSkeleton } from "./feedback/Skeleton";
@@ -1037,6 +1038,15 @@ export default function StudentDetailsCard({
                 )}
               </div>
             )}
+
+            <PortalAccessSection
+              studentId={student.id}
+              studentName={student.name}
+              classId={student.classId}
+              className={
+                classes.find((c) => c.id === student.classId)?.name
+              }
+            />
           </div>
         ) : activeTab === "anotacoes" ? (
           /* ── VIEW MODE: ANOTAÇÕES ── */

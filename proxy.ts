@@ -4,8 +4,11 @@ const PUBLIC_ROUTES = ["/login", "/register"];
 
 // Páginas sempre públicas, mesmo com sessão ativa: a Política de
 // Privacidade precisa ser acessível a qualquer pessoa, logada ou não
-// (inclusive a partir do link no cadastro de aluno).
-const ALWAYS_PUBLIC_ROUTES = ["/privacidade"];
+// (inclusive a partir do link no cadastro de aluno). A Área do
+// Responsável (/portal) também: ela tem autenticação própria por
+// link mágico + cookie de sessão validado nas rotas de API — o
+// cookie `gre-session` do painel não se aplica a ela.
+const ALWAYS_PUBLIC_ROUTES = ["/privacidade", "/portal"];
 
 // Rotas de API têm autenticação própria no handler (CRON_SECRET no
 // cron; ID token do Firebase Auth verificado no servidor nas demais):

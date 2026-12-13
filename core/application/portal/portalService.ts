@@ -1,0 +1,686 @@
+import { MonthlyPayment } from "@/core/domain/entities";
+import { AppError } from "@/core/errors";
+import type { EmailProvider } from "@/core/application/providers/EmailProvider";
+import { formatCents } from "@/core/application/money/money";
+import type { CivilDate } from "@/core/application/dates/civilDate";
+import {
+  isCivilDate,
+  isMonthBeforeStart,
+} from "@/core/application/dates/civilDate";
+import type {
+  LateFeeConfig,
+  LateFeeConfigReader,
+} from "@/core/application/finance/financeSettings";
+import {
+  PORTAL_TOKEN_TTL_MS,
+  type PortalAdminPublication,
+  type PortalAdminStatus,
+  type PortalPaymentView,
+  type PortalSessionView,
+  type PortalStudentDetail,
+  type PortalStudentSummary,
+} from "./portalTypes";
+import {
+  filterAccessibleStudentIds,
+  generatePortalToken,
+  hashPortalToken,
+  signPortalSession,
+  verifyPortalSession,
+  type PortalSessionPayload,
+} from "./portalSecurity";
+import type {
+  PortalPublicationRecord,
+  PortalRepository,
+  PortalSettingsRecord,
+  PortalStudentRecord,
+} from "./portalRepository";
+
+/**
+ * Serviço da Área do Responsável (somente servidor).
+ *
+ * Princípios:
+ * - O cliente do portal nunca lê o Firestore: toda leitura passa
+ *   por aqui, com a sessão validada e o aluno conferido contra a
+ *   lista de vínculos da sessão.
+ * - O pedido de link responde sempre de forma genérica.
+ * - Somente leitura para a família; gestão (habilitar, revogar,
+ *   publicar) exige o professor dono do aluno.
+ */
+
+export interface PortalSessionContext {
+  email: string;
+  /** Alunos ainda acessíveis (habilitados e versão de sessão válida). */
+  studentIds: string[];
+}
+
+const MONTH_NAMES = [
+  "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+];
+
+export function monthLabel(month: number, year: number): string {
+  return `${MONTH_NAMES[month - 1] ?? month} de ${year}`;
+}
+
+export class PortalService {
+  constructor(
+    private readonly repo: PortalRepository,
+    private readonly emailProvider: EmailProvider,
+    private readonly secret: string | null,
+    private readonly lateFeeReader: LateFeeConfigReader,
+    private readonly now: () => number = () => Date.now()
+  ) {}
+
+  private requireSecret(): string {
+    if (!this.secret) {
+      throw new AppError(
+        "A Área do Responsável está indisponível no momento. Tente novamente mais tarde.",
+        503
+      );
+    }
+    return this.secret;
+  }
+
+  private normalizeEmail(email: string): string {
+    return email.trim().toLowerCase();
+  }
+
+  /**
+   * Pedido de link mágico. Retorna sempre sucesso genérico: e-mail
+   * inexistente, sem alunos habilitados ou formato inválido não
+   * geram token nem revelam nada. O limite de pedidos é aplicado
+   * por e-mail e por IP antes de qualquer envio.
+   */
+  async requestLink(
+    rawEmail: string,
+    ip: string,
+    appOrigin: string
+  ): Promise<{ rateLimited: boolean }> {
+    this.requireSecret();
+    const email = this.normalizeEmail(rawEmail ?? "");
+    const now = this.now();
+
+    const byEmail = await this.repo.checkRateLimit(`email:${email}`, now);
+    const byIp = await this.repo.checkRateLimit(`ip:${ip || "unknown"}`, now);
+    if (!byEmail.allowed || !byIp.allowed) {
+      return { rateLimited: true };
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return { rateLimited: false };
+    }
+
+    const students = await this.repo.findStudentsByGuardianEmail(email);
+    const enabledIds: string[] = [];
+    for (const student of students) {
+      const settings = await this.repo.getSettings(student.id);
+      if (settings?.enabled) enabledIds.push(student.id);
+    }
+    if (enabledIds.length === 0) return { rateLimited: false };
+
+    const link = await this.createLink(email, enabledIds, appOrigin);
+    await this.emailProvider.sendEmail({
+      to: email,
+      subject: "Seu link de acesso à Área do Responsável — Seu GRE",
+      html: `<p>Olá!</p><p>Você pediu acesso à Área do Responsável do Seu GRE. Use o link abaixo para entrar — ele vale por 30 minutos e só pode ser usado uma vez:</p><p><a href="${link}">Acessar a Área do Responsável</a></p><p>Se você não pediu este acesso, ignore esta mensagem.</p>`,
+      text: `Olá!\n\nVocê pediu acesso à Área do Responsável do Seu GRE. Use o link abaixo para entrar — ele vale por 30 minutos e só pode ser usado uma vez:\n\n${link}\n\nSe você não pediu este acesso, ignore esta mensagem.`,
+    });
+    await this.repo.logAccess({
+      studentIds: enabledIds,
+      guardianEmail: email,
+      action: "link_solicitado",
+      at: new Date(now).toISOString(),
+    });
+    return { rateLimited: false };
+  }
+
+  private async createLink(
+    email: string,
+    studentIds: string[],
+    appOrigin: string
+  ): Promise<string> {
+    const token = generatePortalToken();
+    const now = this.now();
+    await this.repo.createToken({
+      id: hashPortalToken(token).slice(0, 32),
+      tokenHash: hashPortalToken(token),
+      guardianEmail: email,
+      studentIds,
+      expiresAt: now + PORTAL_TOKEN_TTL_MS,
+      usedAt: null,
+      revokedAt: null,
+      createdAt: now,
+    });
+    const origin = appOrigin.replace(/\/$/, "");
+    return `${origin}/portal/acesso?token=${encodeURIComponent(token)}`;
+  }
+
+  /**
+   * Troca o token do link por uma sessão assinada. Token inválido,
+   * expirado, revogado ou já usado → null (a página mostra uma
+   * mensagem genérica pedindo um novo link).
+   */
+  async exchangeToken(
+    token: string
+  ): Promise<{ cookieValue: string; studentIds: string[] } | null> {
+    const secret = this.requireSecret();
+    if (!token) return null;
+    const now = this.now();
+    const record = await this.repo.findTokenByHash(hashPortalToken(token));
+    if (!record) return null;
+    if (record.revokedAt !== null || record.usedAt !== null) return null;
+    if (record.expiresAt <= now) return null;
+
+    const consumed = await this.repo.consumeToken(record.id, now);
+    if (!consumed) return null;
+
+    // Confere de novo quais alunos continuam habilitados e captura
+    // a versão de sessão vigente de cada um.
+    const versions: Record<string, number> = {};
+    const studentIds: string[] = [];
+    for (const studentId of record.studentIds) {
+      const settings = await this.repo.getSettings(studentId);
+      if (settings?.enabled) {
+        studentIds.push(studentId);
+        versions[studentId] = settings.sessionVersion;
+        await this.repo.upsertSettings({
+          ...settings,
+          lastAccessAt: new Date(now).toISOString(),
+        });
+      }
+    }
+    if (studentIds.length === 0) return null;
+
+    const cookieValue = signPortalSession(
+      { email: record.guardianEmail, studentIds, versions },
+      secret,
+      now
+    );
+    await this.repo.logAccess({
+      studentIds,
+      guardianEmail: record.guardianEmail,
+      action: "acesso",
+      at: new Date(now).toISOString(),
+    });
+    return { cookieValue, studentIds };
+  }
+
+  /** Valida o cookie e devolve o contexto com os alunos ainda acessíveis. */
+  async getSessionContext(
+    cookieValue: string | null | undefined
+  ): Promise<PortalSessionContext | null> {
+    const secret = this.requireSecret();
+    const payload = verifyPortalSession(cookieValue, secret, this.now());
+    if (!payload) return null;
+
+    const settingsMap = new Map<
+      string,
+      { enabled: boolean; sessionVersion: number } | null
+    >();
+    for (const studentId of payload.studentIds) {
+      const settings = await this.repo.getSettings(studentId);
+      settingsMap.set(
+        studentId,
+        settings
+          ? { enabled: settings.enabled, sessionVersion: settings.sessionVersion }
+          : null
+      );
+    }
+    const studentIds = filterAccessibleStudentIds(payload, settingsMap);
+    if (studentIds.length === 0) return null;
+    return { email: payload.email, studentIds };
+  }
+
+  private async requireStudentAccess(
+    context: PortalSessionContext,
+    studentId: string
+  ): Promise<PortalStudentRecord> {
+    if (!context.studentIds.includes(studentId)) {
+      throw new AppError("Aluno não vinculado a este acesso.", 403);
+    }
+    const student = await this.repo.findStudentById(studentId);
+    if (!student) throw new AppError("Aluno não encontrado.", 404);
+    // Defesa em profundidade: o e-mail da sessão precisa ser o do aluno.
+    if (this.normalizeEmail(student.guardianEmail ?? "") !== context.email) {
+      throw new AppError("Aluno não vinculado a este acesso.", 403);
+    }
+    return student;
+  }
+
+  private async toSummary(
+    student: PortalStudentRecord
+  ): Promise<PortalStudentSummary> {
+    const cls = student.classId
+      ? await this.repo.findClassById(student.classId)
+      : null;
+    return {
+      id: student.id,
+      name: student.name,
+      grade: student.grade,
+      className: cls?.name ?? null,
+      classTime: cls?.time ?? null,
+    };
+  }
+
+  async getSessionView(
+    context: PortalSessionContext
+  ): Promise<PortalSessionView> {
+    const students: PortalStudentSummary[] = [];
+    for (const studentId of context.studentIds) {
+      const student = await this.repo.findStudentById(studentId);
+      if (student) students.push(await this.toSummary(student));
+    }
+    return { guardianEmail: context.email, students };
+  }
+
+  /**
+   * Mensalidades exibíveis à família: competências anteriores ao
+   * mês de início do aluno não existiam (regra do financeiro) e
+   * ficam fora da lista, dos totais e dos recibos do portal.
+   */
+  private validPayments(
+    student: PortalStudentRecord,
+    payments: Awaited<ReturnType<PortalRepository["findPaymentsByStudentId"]>>
+  ) {
+    if (!isCivilDate(student.supportStartDate)) return payments;
+    const start = student.supportStartDate;
+    return payments.filter((p) => !isMonthBeforeStart(start, p.month, p.year));
+  }
+
+  private toPaymentView(
+    payment: Awaited<ReturnType<PortalRepository["findPaymentsByStudentId"]>>[number],
+    lateFee: LateFeeConfig
+  ): PortalPaymentView {
+    const entity = MonthlyPayment.create({
+      id: payment.id,
+      studentId: payment.studentId,
+      userId: payment.userId,
+      month: payment.month,
+      year: payment.year,
+      dueDay: payment.dueDay,
+      dueDate: payment.dueDate as CivilDate,
+      expectedValueCents: payment.expectedValueCents,
+      paidValueCents: payment.paidValueCents,
+      status: payment.status,
+      paidAtDate: payment.paidAtDate as CivilDate | undefined,
+      overdueSinceDate: payment.overdueSinceDate as CivilDate | undefined,
+      createdAt: new Date(this.now()),
+    });
+    const now = new Date(this.now());
+    const amountDueCents = entity.isSuccess
+      ? entity.value!.amountDueCents(now, lateFee)
+      : payment.expectedValueCents;
+    const daysLate = entity.isSuccess ? entity.value!.daysLate(now) : 0;
+    // Status efetivo (regra do financeiro): pendente vencido conta
+    // como atrasado mesmo antes de o robô diário transicionar.
+    const status = entity.isSuccess
+      ? entity.value!.effectiveStatus(now)
+      : payment.status;
+    const statusLabel =
+      status === "paid"
+        ? "Pago"
+        : status === "overdue"
+          ? "Atrasado"
+          : "Em aberto";
+    return {
+      id: payment.id,
+      month: payment.month,
+      year: payment.year,
+      dueDate: payment.dueDate,
+      expectedValueCents: payment.expectedValueCents,
+      amountDueCents,
+      paidValueCents: payment.paidValueCents ?? null,
+      paidAtDate: payment.paidAtDate ?? null,
+      status,
+      statusLabel,
+      daysLate,
+    };
+  }
+
+  async getStudentDetail(
+    context: PortalSessionContext,
+    studentId: string
+  ): Promise<PortalStudentDetail> {
+    const student = await this.requireStudentAccess(context, studentId);
+    const summary = await this.toSummary(student);
+    // Multa conforme a configuração do dono (financeSettings):
+    // percentual ou fixo; sem configuração, o padrão histórico.
+    const lateFee = await this.lateFeeReader.findLateFeeConfig(student.userId);
+    const paymentsRaw = await this.repo.findPaymentsByStudentId(studentId);
+    const payments = this.validPayments(student, paymentsRaw)
+      .map((p) => this.toPaymentView(p, lateFee))
+      .sort((a, b) => (a.year - b.year) || (a.month - b.month));
+
+    const totals = payments.reduce(
+      (acc, p) => {
+        if (p.status === "paid") acc.paidCents += p.paidValueCents ?? p.expectedValueCents;
+        else if (p.status === "overdue") acc.overdueCents += p.amountDueCents;
+        else acc.openCents += p.amountDueCents;
+        return acc;
+      },
+      { openCents: 0, overdueCents: 0, paidCents: 0 }
+    );
+
+    const publicationsRaw = await this.repo.listPublicationsForStudent(
+      studentId,
+      student.classId
+    );
+    const publications = publicationsRaw
+      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
+      .map((pub) => ({
+        id: pub.id,
+        kind: pub.kind,
+        title: pub.title,
+        body: pub.body,
+        publishedAt: pub.publishedAt,
+        scopeLabel: pub.studentId ? "Para este aluno" : "Para a turma",
+      }));
+
+    const contractStatus = student.contractStatus ?? null;
+    const statusLabel =
+      contractStatus === "rescindido"
+        ? "Rescindido"
+        : contractStatus === "vencido"
+          ? "Vencido"
+          : student.contractEndDate
+            ? "Vigente"
+            : "Vigente (sem prazo definido)";
+
+    await this.repo.logAccess({
+      studentIds: [studentId],
+      guardianEmail: context.email,
+      action: "visualizacao",
+      at: new Date(this.now()).toISOString(),
+    });
+
+    return {
+      student: summary,
+      guardianName: student.guardianName,
+      schoolName: student.schoolName,
+      contract: {
+        startDate: student.contractStartDate ?? student.supportStartDate,
+        endDate: student.contractEndDate ?? null,
+        statusLabel,
+        monthlyPaymentCents: student.monthlyPaymentCents,
+        paymentDay: student.paymentDay,
+      },
+      payments,
+      publications,
+      totals,
+    };
+  }
+
+  /** Recibo de uma mensalidade paga (somente do aluno vinculado). */
+  async getReceipt(
+    context: PortalSessionContext,
+    studentId: string,
+    paymentId: string
+  ): Promise<{
+    studentName: string;
+    guardianName: string;
+    schoolName: string;
+    competenceLabel: string;
+    amountCents: number;
+    amountLabel: string;
+    paidAtDate: string;
+    dueDate: string;
+  }> {
+    const student = await this.requireStudentAccess(context, studentId);
+    const payments = this.validPayments(
+      student,
+      await this.repo.findPaymentsByStudentId(studentId)
+    );
+    const payment = payments.find((p) => p.id === paymentId);
+    if (!payment || payment.status !== "paid") {
+      throw new AppError("Recibo não encontrado.", 404);
+    }
+    const amountCents = payment.paidValueCents ?? payment.expectedValueCents;
+    return {
+      studentName: student.name,
+      guardianName: student.guardianName,
+      schoolName: student.schoolName,
+      competenceLabel: monthLabel(payment.month, payment.year),
+      amountCents,
+      amountLabel: formatCents(amountCents),
+      paidAtDate: payment.paidAtDate ?? payment.dueDate,
+      dueDate: payment.dueDate,
+    };
+  }
+
+  // ── Gestão pela escola (professor dono) ─────────────────────────────
+
+  private async requireOwnedStudent(
+    ownerId: string,
+    studentId: string
+  ): Promise<PortalStudentRecord> {
+    const student = await this.repo.findStudentById(studentId);
+    if (!student || student.userId !== ownerId) {
+      throw new AppError("Aluno não encontrado.", 404);
+    }
+    return student;
+  }
+
+  private async getOrCreateSettings(
+    student: PortalStudentRecord
+  ): Promise<PortalSettingsRecord> {
+    const existing = await this.repo.getSettings(student.id);
+    if (existing) return existing;
+    const created: PortalSettingsRecord = {
+      studentId: student.id,
+      userId: student.userId,
+      enabled: false,
+      sessionVersion: 1,
+      lastAccessAt: null,
+    };
+    await this.repo.upsertSettings(created);
+    return created;
+  }
+
+  async getAdminStatus(
+    ownerId: string,
+    studentId: string
+  ): Promise<PortalAdminStatus> {
+    const student = await this.requireOwnedStudent(ownerId, studentId);
+    const settings = await this.repo.getSettings(studentId);
+    const log = await this.repo.listAccessLog(studentId, 5);
+    return {
+      enabled: settings?.enabled ?? false,
+      guardianEmail: student.guardianEmail,
+      lastAccessAt: settings?.lastAccessAt ?? null,
+      recentAccess: log.map((entry) => ({
+        action: entry.action,
+        at: entry.at,
+      })),
+    };
+  }
+
+  async setEnabled(
+    ownerId: string,
+    studentId: string,
+    enabled: boolean
+  ): Promise<PortalAdminStatus> {
+    const student = await this.requireOwnedStudent(ownerId, studentId);
+    if (enabled && !student.guardianEmail) {
+      throw new AppError(
+        "Cadastre o e-mail do responsável antes de habilitar o acesso.",
+        400
+      );
+    }
+    const settings = await this.getOrCreateSettings(student);
+    await this.repo.upsertSettings({
+      ...settings,
+      enabled,
+      // Desabilitar também invalida sessões abertas.
+      sessionVersion: enabled
+        ? settings.sessionVersion
+        : settings.sessionVersion + 1,
+    });
+    if (!enabled) {
+      await this.repo.revokeTokensForStudents([studentId], this.now());
+    }
+    return this.getAdminStatus(ownerId, studentId);
+  }
+
+  /** Revoga links pendentes e sessões abertas do aluno. */
+  async revokeAccess(
+    ownerId: string,
+    studentId: string
+  ): Promise<PortalAdminStatus> {
+    const student = await this.requireOwnedStudent(ownerId, studentId);
+    const settings = await this.getOrCreateSettings(student);
+    await this.repo.upsertSettings({
+      ...settings,
+      sessionVersion: settings.sessionVersion + 1,
+    });
+    await this.repo.revokeTokensForStudents([studentId], this.now());
+    return this.getAdminStatus(ownerId, studentId);
+  }
+
+  private async enabledStudentIdsForEmail(
+    email: string,
+    focusStudentId: string
+  ): Promise<string[]> {
+    const students = await this.repo.findStudentsByGuardianEmail(email);
+    const ids: string[] = [];
+    for (const student of students) {
+      const settings = await this.repo.getSettings(student.id);
+      if (settings?.enabled) ids.push(student.id);
+    }
+    return ids.includes(focusStudentId) ? ids : [focusStudentId, ...ids];
+  }
+
+  /** Envia o link por e-mail (provedor real quando configurado). */
+  async sendLink(
+    ownerId: string,
+    studentId: string,
+    appOrigin: string
+  ): Promise<void> {
+    this.requireSecret();
+    const student = await this.requireOwnedStudent(ownerId, studentId);
+    const settings = await this.getOrCreateSettings(student);
+    if (!settings.enabled) {
+      throw new AppError("Habilite o acesso antes de enviar o link.", 400);
+    }
+    if (!student.guardianEmail) {
+      throw new AppError("O aluno não tem e-mail do responsável cadastrado.", 400);
+    }
+    const email = this.normalizeEmail(student.guardianEmail);
+    const ids = await this.enabledStudentIdsForEmail(email, studentId);
+    const link = await this.createLink(email, ids, appOrigin);
+    const result = await this.emailProvider.sendEmail({
+      to: email,
+      subject: "Acesso à Área do Responsável — Seu GRE",
+      html: `<p>Olá, ${student.guardianName}!</p><p>A escola liberou seu acesso à Área do Responsável do Seu GRE, onde você acompanha pagamentos, relatórios e comunicados de ${student.name}.</p><p><a href="${link}">Acessar a Área do Responsável</a></p><p>O link vale por 30 minutos e só pode ser usado uma vez. Depois, você pode pedir um novo link na tela de entrada.</p>`,
+      text: `Olá, ${student.guardianName}!\n\nA escola liberou seu acesso à Área do Responsável do Seu GRE, onde você acompanha pagamentos, relatórios e comunicados de ${student.name}.\n\nAcesse: ${link}\n\nO link vale por 30 minutos e só pode ser usado uma vez. Depois, você pode pedir um novo link na tela de entrada.`,
+    });
+    if (!result.success) {
+      throw new AppError(
+        "Não foi possível enviar o e-mail. Use a opção de copiar o link.",
+        502
+      );
+    }
+  }
+
+  /** Gera um link para a escola compartilhar manualmente (interino sem e-mail real). */
+  async createShareableLink(
+    ownerId: string,
+    studentId: string,
+    appOrigin: string
+  ): Promise<{ link: string; expiresInMinutes: number }> {
+    this.requireSecret();
+    const student = await this.requireOwnedStudent(ownerId, studentId);
+    const settings = await this.getOrCreateSettings(student);
+    if (!settings.enabled) {
+      throw new AppError("Habilite o acesso antes de gerar o link.", 400);
+    }
+    if (!student.guardianEmail) {
+      throw new AppError("O aluno não tem e-mail do responsável cadastrado.", 400);
+    }
+    const email = this.normalizeEmail(student.guardianEmail);
+    const ids = await this.enabledStudentIdsForEmail(email, studentId);
+    const link = await this.createLink(email, ids, appOrigin);
+    return { link, expiresInMinutes: PORTAL_TOKEN_TTL_MS / 60000 };
+  }
+
+  // ── Publicações (comunicados e relatórios) ──────────────────────────
+
+  async listAdminPublications(
+    ownerId: string
+  ): Promise<PortalAdminPublication[]> {
+    const pubs = await this.repo.listPublicationsByOwner(ownerId);
+    return pubs
+      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
+      .map((pub) => ({
+        id: pub.id,
+        kind: pub.kind,
+        title: pub.title,
+        body: pub.body,
+        publishedAt: pub.publishedAt,
+        studentId: pub.studentId,
+        classId: pub.classId,
+      }));
+  }
+
+  async createPublication(
+    ownerId: string,
+    input: {
+      kind: "comunicado" | "relatorio";
+      title: string;
+      body: string;
+      studentId?: string | null;
+      classId?: string | null;
+    }
+  ): Promise<PortalAdminPublication> {
+    const title = input.title?.trim() ?? "";
+    const body = input.body?.trim() ?? "";
+    if (title.length < 3) {
+      throw new AppError("O título deve ter pelo menos 3 caracteres.", 400);
+    }
+    if (body.length < 3) {
+      throw new AppError("O texto deve ter pelo menos 3 caracteres.", 400);
+    }
+    if (input.kind !== "comunicado" && input.kind !== "relatorio") {
+      throw new AppError("Tipo de publicação inválido.", 400);
+    }
+    const studentId = input.studentId ?? null;
+    const classId = input.classId ?? null;
+    if (!studentId && !classId) {
+      throw new AppError("Escolha um aluno ou uma turma para a publicação.", 400);
+    }
+    if (studentId) await this.requireOwnedStudent(ownerId, studentId);
+    if (classId) {
+      const cls = await this.repo.findClassById(classId);
+      if (!cls) throw new AppError("Turma não encontrada.", 404);
+    }
+    const pub: PortalPublicationRecord = {
+      id: `pub-${this.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      userId: ownerId,
+      studentId,
+      classId,
+      kind: input.kind,
+      title,
+      body,
+      publishedAt: new Date(this.now()).toISOString(),
+    };
+    await this.repo.createPublication(pub);
+    return {
+      id: pub.id,
+      kind: pub.kind,
+      title: pub.title,
+      body: pub.body,
+      publishedAt: pub.publishedAt,
+      studentId: pub.studentId,
+      classId: pub.classId,
+    };
+  }
+
+  async deletePublication(ownerId: string, id: string): Promise<void> {
+    const pub = await this.repo.findPublicationById(id);
+    if (!pub || pub.userId !== ownerId) {
+      throw new AppError("Publicação não encontrada.", 404);
+    }
+    await this.repo.deletePublication(id);
+  }
+}
+
+export type { PortalSessionPayload };
