@@ -76,8 +76,8 @@ export async function GET(request: Request) {
 
       // Recalcula o atraso sobre TODOS os registros do dono (não
       // só os do mês corrente): pendentes vencidos de meses
-      // anteriores também transicionam, sempre respeitando o
-      // mês de início de cada aluno.
+      // anteriores também transicionam, sempre respeitando o mês
+      // de início e o período do contrato de cada aluno.
       const allPayments = await paymentRepo.findAllByUser(userId);
       await recalculateUseCase.execute(allPayments, now, studentsById);
 

@@ -33,6 +33,7 @@ const COLLECTIONS = [
   "notes",
   "monthlyPayments",
   "whatsappSettings",
+  "schoolSettings",
   "financeSettings",
 ];
 

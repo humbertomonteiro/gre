@@ -62,6 +62,8 @@ export default function NewStudentPage() {
     monthlyPayment: "",
     paymentDay: "1",
     supportStartDate: todayCivil(),
+    contractDurationMonths: "indefinido",
+    contractStartDate: todayCivil(),
     address: "",
     cognitiveDifficulty: "",
   });
@@ -139,6 +141,13 @@ export default function NewStudentPage() {
         monthlyPaymentCents,
         paymentDay: Number.parseInt(formData.paymentDay),
         supportStartDate: formData.supportStartDate,
+        contractDurationMonths:
+          formData.contractDurationMonths === "6"
+            ? 6
+            : formData.contractDurationMonths === "12"
+              ? 12
+              : null,
+        contractStartDate: formData.contractStartDate || formData.supportStartDate,
         address: formData.address || null,
         cognitiveDifficulty: formData.cognitiveDifficulty || null,
       });
@@ -575,9 +584,14 @@ export default function NewStudentPage() {
                     <input
                       type="date"
                       value={formData.supportStartDate}
-                      onChange={(e) =>
-                        handleChange("supportStartDate", e.target.value)
-                      }
+                      onChange={(e) => {
+                        handleChange("supportStartDate", e.target.value);
+                        // O contrato acompanha o início do atendimento
+                        // até ser ajustado manualmente.
+                        if (formData.contractStartDate === formData.supportStartDate) {
+                          handleChange("contractStartDate", e.target.value);
+                        }
+                      }}
                       className={inputWithIconClassName(
                         Boolean(fieldErrors.supportStartDate)
                       )}
@@ -586,6 +600,47 @@ export default function NewStudentPage() {
                   </div>
                 </FormField>
               </div>
+
+              {/* Contrato */}
+              <FormField
+                name="contractDurationMonths"
+                label="Duração do Contrato"
+                hint="A cobrança mensal só existe dentro do período do contrato."
+              >
+                <select
+                  value={formData.contractDurationMonths}
+                  onChange={(e) =>
+                    handleChange("contractDurationMonths", e.target.value)
+                  }
+                  className={inputClassName()}
+                  disabled={isLoading}
+                >
+                  <option value="6">6 meses</option>
+                  <option value="12">1 ano</option>
+                  <option value="indefinido">Indefinido</option>
+                </select>
+              </FormField>
+
+              <FormField
+                name="contractStartDate"
+                label="Início do Contrato"
+              >
+                <div className="relative">
+                  <Calendar
+                    className="w-5 h-5 text-slate-500 absolute left-3 top-1/2 transform -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="date"
+                    value={formData.contractStartDate}
+                    onChange={(e) =>
+                      handleChange("contractStartDate", e.target.value)
+                    }
+                    className={inputWithIconClassName()}
+                    disabled={isLoading}
+                  />
+                </div>
+              </FormField>
 
               {/* Dificuldade Cognitiva */}
               <div className="md:col-span-3">

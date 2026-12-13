@@ -2,6 +2,7 @@ import type {
   ClassProps,
   MonthlyPaymentProps,
   NoteProps,
+  SchoolSettings,
   StudentProps,
   TransactionProps,
   UserProps,
@@ -27,6 +28,7 @@ export interface AccountExport {
   exportadoEm: string;
   versaoPoliticaPrivacidade: string;
   perfil: UserProps;
+  escola: SchoolSettings | null;
   alunos: StudentProps[];
   turmas: ClassProps[];
   transacoes: TransactionProps[];
@@ -56,6 +58,7 @@ export function buildStudentExport(input: {
 
 export function buildAccountExport(input: {
   profile: UserProps;
+  schoolSettings?: SchoolSettings | null;
   students: StudentProps[];
   classes: ClassProps[];
   transactions: TransactionProps[];
@@ -67,6 +70,7 @@ export function buildAccountExport(input: {
     exportadoEm: (input.exportedAt ?? new Date()).toISOString(),
     versaoPoliticaPrivacidade: PRIVACY_POLICY_VERSION,
     perfil: input.profile,
+    escola: input.schoolSettings ?? null,
     alunos: input.students,
     turmas: input.classes,
     transacoes: input.transactions,

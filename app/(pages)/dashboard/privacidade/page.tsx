@@ -24,6 +24,7 @@ import { FirebaseTransactionRepository } from "@/core/infra/firebase/repositorie
 import { FirebaseNoteRepository } from "@/core/infra/firebase/repositories/FirebaseNoteRepository";
 import { FirebaseMonthlyPaymentRepository } from "@/core/infra/firebase/repositories/FirebaseMonthlyPaymentRepository";
 import { FirebaseUserRepository } from "@/core/infra/firebase/repositories/FirebaseUserRepository";
+import { FirebaseSchoolSettingsRepository } from "@/core/infra/firebase/repositories/FirebaseSchoolSettingsRepository";
 import { makeAuthProvider } from "@/core/main/factories/auth/makeAuthProvider";
 import { downloadJson } from "@/app/lib/downloadJson";
 import FormField, { inputClassName } from "@/app/components/ui/FormField";
@@ -66,9 +67,10 @@ export default function PrivacidadeContaPage() {
       const noteRepo = new FirebaseNoteRepository();
       const paymentRepo = new FirebaseMonthlyPaymentRepository();
 
-      const [profile, allStudents, classes, transactions, payments] =
+      const [profile, schoolSettings, allStudents, classes, transactions, payments] =
         await Promise.all([
           new FirebaseUserRepository().findByUid(user.id),
+          new FirebaseSchoolSettingsRepository().get(user.id),
           studentRepo.findByUserId(user.id),
           new FirebaseClassRepository().findByUserId(user.id),
           new FirebaseTransactionRepository().findByUserId(user.id),
@@ -81,6 +83,7 @@ export default function PrivacidadeContaPage() {
 
       const data = buildAccountExport({
         profile: profile.toDTO(),
+        schoolSettings,
         students: allStudents.map((s) => s.toDTO()),
         classes: classes.map((c) => c.toDTO()),
         transactions: transactions.map((t) => t.toDTO()),

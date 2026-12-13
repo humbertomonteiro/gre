@@ -234,6 +234,40 @@ describe("buildNotificationViews (notificações independentes da navegação)",
     expect(pendingTodayItems[0].dueDate).toBe("2026-12-20");
   });
 
+  it("mês fora do contrato não gera notificação nem atraso", () => {
+    const student = makeStudent("s1", "2026-07-01", 10);
+    const withContract = student.update({
+      contractDurationMonths: 6,
+      contractStartDate: "2026-07-01",
+    });
+    if (!withContract.isSuccess) throw withContract.error;
+    const contracted = withContract.value!;
+    // Contrato jul–dez/2026; registro de jan/2027 é fora do período.
+    const outside = makePayment("p-out", "s1", 1, 2027, {
+      status: "overdue",
+      overdueSinceDate: "2027-01-10",
+    });
+    const { overdueItems } = buildNotificationViews(
+      [contracted],
+      [outside],
+      new Date(Date.UTC(2027, 1, 20, 12))
+    );
+    expect(overdueItems).toEqual([]);
+
+    const { views } = buildMonthView(
+      [contracted],
+      [outside],
+      1,
+      2027,
+      new Date(Date.UTC(2027, 1, 20, 12))
+    );
+    expect(views).toHaveLength(1);
+    expect(views[0].computedStatus).toBe("outsideContract");
+    expect(views[0].inContract).toBe(false);
+    expect(views[0].amountDueCents).toBe(20000);
+    expect(views[0].daysLate).toBe(0);
+  });
+
   it("registro pago não gera notificação", () => {
     const student = makeStudent("s1", "2026-01-05", 10);
     const paid = makePayment("p1", "s1", 12, 2026, {

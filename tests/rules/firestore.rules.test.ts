@@ -434,6 +434,130 @@ describe("centavos inteiros e datas civis", () => {
   });
 });
 
+describe("contrato do aluno", () => {
+  it("aluno com contrato válido (6 meses) é aceito", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-contrato"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        contractDurationMonths: 6,
+        contractStartDate: "2026-12-13",
+        contractEndDate: "2027-06-12",
+        contractStatus: "vigente",
+        contractTerminatedAt: null,
+        contractRenewals: [],
+      })
+    );
+  });
+
+  it("contrato indefinido (null) é aceito", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-indefinido"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        contractDurationMonths: null,
+        contractEndDate: null,
+        contractStatus: "vigente",
+      })
+    );
+  });
+
+  it("duração, status ou datas de contrato inválidos são negados", async () => {
+    const db = ownerDb();
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-c1"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        contractDurationMonths: 3,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-c2"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        contractStatus: "ativo",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-c3"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        contractStartDate: "13/12/2026",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-c4"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        contractRenewals: "muitas",
+      })
+    );
+  });
+});
+
+describe("schoolSettings/{uid}", () => {
+  const validSettings = {
+    userId: OWNER,
+    schoolName: "Reforço Formando Futuros",
+    legalResponsible: "Fernanda Santiago",
+    documentId: "123.456.789-00",
+    address: "Rua Exemplo, 100",
+    phone: "(85) 99999-9999",
+    email: "contato@exemplo.com",
+    city: "Fortaleza",
+    state: "CE",
+  };
+
+  it("dono grava e lê a própria configuração", async () => {
+    const db = ownerDb();
+    const ref = doc(db, "schoolSettings", OWNER);
+    await assertSucceeds(setDoc(ref, validSettings));
+    await assertSucceeds(getDoc(ref));
+  });
+
+  it("outro usuário não lê nem grava a configuração alheia", async () => {
+    const db = otherDb();
+    await assertFails(getDoc(doc(db, "schoolSettings", OWNER)));
+    await assertFails(
+      setDoc(doc(db, "schoolSettings", OWNER), validSettings)
+    );
+  });
+
+  it("userId divergente do documento é negado", async () => {
+    const db = ownerDb();
+    await assertFails(
+      setDoc(doc(db, "schoolSettings", OWNER), {
+        ...validSettings,
+        userId: OTHER,
+      })
+    );
+  });
+
+  it("campos com tipo inválido são negados", async () => {
+    const db = ownerDb();
+    await assertFails(
+      setDoc(doc(db, "schoolSettings", OWNER), {
+        ...validSettings,
+        state: "Ceará",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "schoolSettings", OWNER), {
+        ...validSettings,
+        schoolName: 42,
+      })
+    );
+  });
+
+  it("sem autenticação é negado e listagem é negada", async () => {
+    const db = anonDb();
+    await assertFails(getDoc(doc(db, "schoolSettings", OWNER)));
+    await assertFails(getDocs(collection(ownerDb(), "schoolSettings")));
+  });
+});
+
 describe("coleções desconhecidas", () => {
   it("são negadas por padrão", async () => {
     const db = ownerDb();

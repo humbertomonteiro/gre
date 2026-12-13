@@ -17,6 +17,7 @@ import {
   AlertCircle,
   Clock,
   ShieldCheck,
+  School,
 } from "lucide-react";
 import { useUser } from "@/app/contexts/UserContext";
 import { useMonthlyPayment } from "@/app/contexts/MonthlyPaymentContext";
@@ -33,6 +34,7 @@ const navigation = [
   { name: "Alunos", href: "/dashboard/student", icon: Users, exact: false },
   { name: "Turmas", href: "/dashboard/classes", icon: BookOpen, exact: false },
   { name: "Financeiro", href: "/dashboard/finans", icon: Wallet, exact: false },
+  { name: "Escola", href: "/dashboard/escola", icon: School, exact: false },
   {
     name: "Privacidade",
     href: "/dashboard/privacidade",

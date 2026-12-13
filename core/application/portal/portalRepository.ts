@@ -19,10 +19,12 @@ export interface PortalStudentRecord {
   supportStartDate: string;
   monthlyPaymentCents: number;
   paymentDay: number;
-  /** Campos de contrato (quando existirem — PR de contratos). */
+  /** Campos de contrato do aluno (duração, período, rescisão). */
+  contractDurationMonths?: number | null;
   contractStartDate?: string | null;
   contractEndDate?: string | null;
   contractStatus?: string | null;
+  contractTerminatedAt?: string | null;
 }
 
 export interface PortalClassRecord {

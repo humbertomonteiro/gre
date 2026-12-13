@@ -27,6 +27,7 @@ import {
   ReminderChannel,
   ReminderType,
 } from "./monthlyPaymentTypes";
+import { SchoolSettings } from "./schoolSettingsTypes";
 
 export type {
   UserProps,
@@ -55,6 +56,7 @@ export type {
   ReminderChannelLog,
   ReminderChannel,
   ReminderType,
+  SchoolSettings,
 };
 
 export { GRADES };

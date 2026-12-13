@@ -238,6 +238,32 @@ export function diffCalendarMonthsCivil(to: CivilDate, from: CivilDate): number 
 }
 
 /**
+ * Soma (ou subtrai) meses de calendário a uma data civil, limitando
+ * o dia ao último dia do mês de destino (31/01 + 1 mês = 28/02).
+ * Usado no cálculo do término de contratos.
+ */
+export function addMonthsCivil(date: CivilDate, months: number): CivilDate {
+  const parts = parseCivilDate(date);
+  if (!parts) throw new Error(`Data civil inválida: ${date}`);
+  const total = parts.year * 12 + (parts.month - 1) + months;
+  const year = Math.floor(total / 12);
+  const month = (total % 12) + 1;
+  return civilDateFromParts(year, month, parts.day);
+}
+
+/** Chave comparável de competência: ano*12 + (mês-1). */
+export function monthKey(year: number, month: number): number {
+  return year * 12 + (month - 1);
+}
+
+/** Chave de competência da data civil informada. */
+export function monthKeyOf(date: CivilDate): number {
+  const parts = parseCivilDate(date);
+  if (!parts) throw new Error(`Data civil inválida: ${date}`);
+  return monthKey(parts.year, parts.month);
+}
+
+/**
  * Formata uma data civil em pt-BR sem deslocamento de fuso
  * (ex.: "13 de dezembro de 2026" ou "13/12/2026").
  */
