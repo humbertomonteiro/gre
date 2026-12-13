@@ -13,6 +13,7 @@ import {
   CalendarClock,
   CheckCircle,
   Clock,
+  ShieldAlert,
 } from "lucide-react";
 import { useUser } from "@/app/contexts/UserContext";
 import { useStudent } from "@/app/contexts/StudentsContext";
@@ -158,6 +159,12 @@ export default function DashboardPage() {
 
   const firstName = user?.name?.split(" ")[0] ?? "";
 
+  // LGPD: alunos sem consentimento de tratamento (ou com versão
+  // antiga da política) aguardando (re)coleta da autorização.
+  const consentimentosPendentes = students.filter((s) =>
+    s.isDataConsentPending()
+  ).length;
+
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-8">
       {/* ── Header ── */}
@@ -178,6 +185,25 @@ export default function DashboardPage() {
           Novo Aluno
         </Link>
       </div>
+
+      {/* ── LGPD: consentimentos pendentes ── */}
+      {consentimentosPendentes > 0 && (
+        <Link
+          href="/dashboard/privacidade"
+          className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-2xl px-5 py-4 hover:bg-amber-100/70 transition-colors"
+        >
+          <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
+          <p className="text-sm text-amber-800 flex-1">
+            <span className="font-semibold">
+              {consentimentosPendentes}{" "}
+              {consentimentosPendentes === 1 ? "aluno está" : "alunos estão"}{" "}
+              com o consentimento de tratamento pendente.
+            </span>{" "}
+            Registre a autorização do responsável na edição de cada aluno.
+          </p>
+          <ArrowRight className="w-4 h-4 text-amber-600 shrink-0" />
+        </Link>
+      )}
 
       {/* ── Stat cards ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

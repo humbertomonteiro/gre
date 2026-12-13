@@ -16,6 +16,7 @@ import {
   ChevronRight,
   AlertCircle,
   Clock,
+  ShieldCheck,
 } from "lucide-react";
 import { useUser } from "@/app/contexts/UserContext";
 import { useMonthlyPayment } from "@/app/contexts/MonthlyPaymentContext";
@@ -32,6 +33,12 @@ const navigation = [
   { name: "Alunos", href: "/dashboard/student", icon: Users, exact: false },
   { name: "Turmas", href: "/dashboard/classes", icon: BookOpen, exact: false },
   { name: "Financeiro", href: "/dashboard/finans", icon: Wallet, exact: false },
+  {
+    name: "Privacidade",
+    href: "/dashboard/privacidade",
+    icon: ShieldCheck,
+    exact: false,
+  },
 ];
 
 function isActive(pathname: string, href: string, exact: boolean) {
@@ -312,7 +319,13 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="shrink-0 border-t border-slate-100 p-3">
+        <div className="shrink-0 border-t border-slate-100 p-3 space-y-1">
+          <Link
+            href="/privacidade"
+            className="block px-2 py-1 text-xs text-slate-400 hover:text-slate-600 hover:underline"
+          >
+            Política de Privacidade
+          </Link>
           <SidebarUser name={user?.name} email={user?.email} initials={initials} onLogout={handleLogout} />
         </div>
       </aside>
@@ -356,7 +369,13 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
               ))}
             </nav>
 
-            <div className="shrink-0 border-t border-slate-100 p-3">
+            <div className="shrink-0 border-t border-slate-100 p-3 space-y-1">
+              <Link
+                href="/privacidade"
+                className="block px-2 py-1 text-xs text-slate-400 hover:text-slate-600 hover:underline"
+              >
+                Política de Privacidade
+              </Link>
               <SidebarUser name={user?.name} email={user?.email} initials={initials} onLogout={handleLogout} />
             </div>
           </aside>

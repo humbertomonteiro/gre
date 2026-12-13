@@ -5,6 +5,12 @@ import {
   UpdateStudentDTO,
 } from "../../types/entities";
 import { AppError, Result, StudentError } from "../../errors";
+import {
+  dataConsentStatus,
+  isDataConsentPending,
+  PRIVACY_POLICY_VERSION,
+  type DataConsentStatus,
+} from "../../application/privacy/privacyPolicy";
 
 export class Student {
   private constructor(private readonly props: StudentProps) {}
@@ -63,6 +69,41 @@ export class Student {
         updatedAt: new Date(),
       };
 
+      // LGPD: revogar o consentimento de tratamento apaga os dados
+      // sensíveis de saúde na mesma atualização (o cadastro básico e
+      // o financeiro permanecem, por execução de contrato).
+      const revoking =
+        updates.guardianDataConsent !== undefined &&
+        updates.guardianDataConsent !== null &&
+        updates.guardianDataConsent.granted === false &&
+        this.props.guardianDataConsent?.granted === true;
+      if (revoking) {
+        updatedProps.healthProfile = null;
+        updatedProps.cognitiveDifficulty = null;
+        updatedProps.schoolDifficulty = null;
+      }
+
+      // Dados de saúde só podem ser gravados/alterados com
+      // consentimento vigente. Edições que não tocam nos campos de
+      // saúde de alunos antigos (sem consentimento registrado) não
+      // são bloqueadas — eles aparecem como pendentes na interface.
+      const touchesHealth =
+        updates.healthProfile !== undefined ||
+        updates.cognitiveDifficulty !== undefined ||
+        updates.schoolDifficulty !== undefined;
+      if (
+        touchesHealth &&
+        Student.hasHealthData(updatedProps) &&
+        updatedProps.guardianDataConsent?.granted !== true
+      ) {
+        return Result.failure<Student>(
+          new StudentError(
+            "guardianDataConsent",
+            "Dados de saúde só podem ser registrados com o consentimento do responsável."
+          )
+        );
+      }
+
       const updatedStudent = new Student(updatedProps);
       const validation = updatedStudent.validate();
 
@@ -104,6 +145,7 @@ export class Student {
       this.validateGuardianEmail();
       this.validateGuardianEmailConsent();
       this.validateWhatsappConsent();
+      this.validateDataConsent();
       this.validateSchool();
       this.validateAddress();
       this.validateCognitiveDifficulty();
@@ -349,6 +391,88 @@ export class Student {
       );
   }
 
+  /** LGPD: valida o formato do consentimento de tratamento (a exigência de consentimento no cadastro é do caso de uso). */
+  private validateDataConsent(): void {
+    const { guardianDataConsent } = this.props;
+    if (guardianDataConsent == null) return;
+
+    if (typeof guardianDataConsent !== "object")
+      throw new StudentError(
+        "guardianDataConsent",
+        "O consentimento de tratamento deve ser um objeto válido."
+      );
+
+    if (typeof guardianDataConsent.granted !== "boolean")
+      throw new StudentError(
+        "guardianDataConsent",
+        "O consentimento de tratamento deve indicar se foi concedido."
+      );
+
+    if (
+      guardianDataConsent.at !== undefined &&
+      Number.isNaN(Date.parse(guardianDataConsent.at))
+    )
+      throw new StudentError(
+        "guardianDataConsent",
+        "A data do consentimento de tratamento é inválida."
+      );
+
+    if (
+      guardianDataConsent.policyVersion !== undefined &&
+      typeof guardianDataConsent.policyVersion !== "string"
+    )
+      throw new StudentError(
+        "guardianDataConsent",
+        "A versão da política do consentimento é inválida."
+      );
+  }
+
+  /** Há dados sensíveis de saúde preenchidos? (perfil de saúde, dificuldade cognitiva/escolar) */
+  public static hasHealthData(
+    props: Pick<
+      StudentProps,
+      "healthProfile" | "cognitiveDifficulty" | "schoolDifficulty"
+    >
+  ): boolean {
+    const profile = props.healthProfile;
+    const hasProfile =
+      !!profile &&
+      (profile.allergies.length > 0 || profile.medications.length > 0);
+    const hasCognitive = !!props.cognitiveDifficulty?.trim();
+    const hasSchool = (props.schoolDifficulty?.length ?? 0) > 0;
+    return hasProfile || hasCognitive || hasSchool;
+  }
+
+  public hasHealthData(): boolean {
+    return Student.hasHealthData(this.props);
+  }
+
+  /** LGPD: estado do consentimento de tratamento na versão vigente da política. */
+  public dataConsentStatus(): DataConsentStatus {
+    return dataConsentStatus(this.props.guardianDataConsent);
+  }
+
+  /** LGPD: consentimento ausente ou de versão antiga da política (reconsentimento pendente). */
+  public isDataConsentPending(): boolean {
+    return isDataConsentPending(this.props.guardianDataConsent);
+  }
+
+  /**
+   * LGPD: revoga o consentimento de tratamento e apaga os dados
+   * sensíveis de saúde (alergias, medicamentos, dificuldades). O
+   * cadastro básico e o financeiro permanecem (execução de contrato).
+   */
+  public revokeDataConsent(source: string): Result<Student> {
+    return this.update({
+      guardianDataConsent: {
+        granted: false,
+        at: new Date().toISOString(),
+        source,
+        policyVersion: PRIVACY_POLICY_VERSION,
+      },
+    });
+  }
+
   private validateSchool(): void {
     const { schoolName } = this.props;
     if (!schoolName?.trim())
@@ -421,6 +545,9 @@ export class Student {
   }
   get guardianWhatsappConsent() {
     return this.props.guardianWhatsappConsent;
+  }
+  get guardianDataConsent() {
+    return this.props.guardianDataConsent;
   }
 
   /** LGPD: lembretes por WhatsApp só vão para responsáveis que autorizaram. */

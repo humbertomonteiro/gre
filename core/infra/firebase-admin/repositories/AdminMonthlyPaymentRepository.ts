@@ -71,6 +71,14 @@ export class AdminMonthlyPaymentRepository implements MonthlyPaymentRepository {
     return this.toEntities(snap.docs);
   }
 
+  async findAllByUser(userId: string): Promise<MonthlyPayment[]> {
+    const snap = await getAdminDb()
+      .collection(COLLECTION)
+      .where("userId", "==", userId)
+      .get();
+    return this.toEntities(snap.docs);
+  }
+
   async delete(id: string): Promise<void> {
     await getAdminDb()
       .collection(COLLECTION)

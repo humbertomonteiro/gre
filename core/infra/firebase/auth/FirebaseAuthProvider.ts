@@ -7,7 +7,9 @@ import { auth } from "../config";
 import {
   createUserWithEmailAndPassword,
   deleteUser,
+  EmailAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
@@ -116,6 +118,19 @@ export class FirebaseAuthProvider implements AuthProvider {
   async getIdToken(): Promise<string | null> {
     if (!auth.currentUser) return null;
     return auth.currentUser.getIdToken();
+  }
+
+  async reauthenticate(password: string): Promise<void> {
+    const user = auth.currentUser;
+    if (!user?.email) {
+      throw new AppError("Sessão expirada. Faça login novamente.", 401);
+    }
+    try {
+      const credential = EmailAuthProvider.credential(user.email, password);
+      await reauthenticateWithCredential(user, credential);
+    } catch (error) {
+      throw mapAuthError(error);
+    }
   }
 
   async deleteCurrentUser() {

@@ -22,6 +22,8 @@ export interface AuthProvider {
   sendPasswordReset(email: string): Promise<void>;
   /** ID token da sessão atual, para chamar rotas de API autenticadas. */
   getIdToken(): Promise<string | null>;
+  /** Reautentica com a senha atual (exigido antes de ações destrutivas). */
+  reauthenticate(password: string): Promise<void>;
   /** Apaga a conta recém-criada (limpeza quando o cadastro falha no meio). */
   deleteCurrentUser(): Promise<void>;
 }

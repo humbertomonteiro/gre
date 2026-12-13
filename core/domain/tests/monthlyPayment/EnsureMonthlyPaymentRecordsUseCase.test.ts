@@ -27,6 +27,7 @@ const mockRepo: jest.Mocked<MonthlyPaymentRepository> = {
   findByUserAndMonth: jest.fn(),
   findOverdueByUser: jest.fn(),
   findByStudent: jest.fn(),
+  findAllByUser: jest.fn(),
   delete: jest.fn(),
 };
 

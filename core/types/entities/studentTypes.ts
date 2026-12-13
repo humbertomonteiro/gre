@@ -51,6 +51,21 @@ export interface GuardianWhatsappConsent {
   source?: string;
 }
 
+/**
+ * Consentimento do responsável para o tratamento dos dados do aluno
+ * (LGPD, art. 7º, I e art. 11, I para dados sensíveis de saúde).
+ * `policyVersion` é a versão da Política de Privacidade aceita;
+ * versão anterior à vigente = reconsentimento pendente. Sem
+ * consentimento, o aluno não pode ser cadastrado e dados de saúde
+ * não podem ser gravados; a revogação apaga os dados de saúde.
+ */
+export interface GuardianDataConsent {
+  granted: boolean;
+  at?: string;
+  source?: string;
+  policyVersion?: string;
+}
+
 export interface StudentProps {
   id: string;
   userId: string;
@@ -68,6 +83,8 @@ export interface StudentProps {
   guardianEmailConsent?: GuardianEmailConsent | null;
   /** Consentimento do responsável para receber lembretes por WhatsApp. Ausente = não enviar. */
   guardianWhatsappConsent?: GuardianWhatsappConsent | null;
+  /** Consentimento do responsável para o tratamento dos dados do aluno (LGPD). */
+  guardianDataConsent?: GuardianDataConsent | null;
 
   address?: string | null;
   cognitiveDifficulty?: string | null;
@@ -100,6 +117,7 @@ export interface CreateStudentDTO {
   guardianEmail?: string | null;
   guardianEmailConsent?: GuardianEmailConsent | null;
   guardianWhatsappConsent?: GuardianWhatsappConsent | null;
+  guardianDataConsent?: GuardianDataConsent | null;
   address?: string | null;
   cognitiveDifficulty?: string | null;
   schoolDifficulty?: string[] | null;

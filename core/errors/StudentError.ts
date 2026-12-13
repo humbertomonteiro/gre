@@ -16,6 +16,7 @@ export type StudentErrorFild =
   | "guardianEmail"
   | "guardianEmailConsent"
   | "guardianWhatsappConsent"
+  | "guardianDataConsent"
   | "userId";
 
 export class StudentError extends AppError {
