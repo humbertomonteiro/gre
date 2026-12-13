@@ -128,8 +128,8 @@ export class PortalService {
     await this.emailProvider.sendEmail({
       to: email,
       subject: "Seu link de acesso à Área do Responsável — Seu GRE",
-      html: `<p>Olá!</p><p>Você pediu acesso à Área do Responsável do Seu GRE. Use o link abaixo para entrar — ele vale por 30 minutos e só pode ser usado uma vez:</p><p><a href="${link}">Acessar a Área do Responsável</a></p><p>Se você não pediu este acesso, ignore esta mensagem.</p>`,
-      text: `Olá!\n\nVocê pediu acesso à Área do Responsável do Seu GRE. Use o link abaixo para entrar — ele vale por 30 minutos e só pode ser usado uma vez:\n\n${link}\n\nSe você não pediu este acesso, ignore esta mensagem.`,
+      html: `<p>Olá!</p><p>Você pediu acesso à Área do Responsável do Seu GRE. Use o link abaixo para entrar — ele vale por 30 minutos e só pode ser usado uma vez. Na página que abrir, toque em Entrar para concluir o acesso:</p><p><a href="${link}">Acessar a Área do Responsável</a></p><p>Se você não pediu este acesso, ignore esta mensagem.</p>`,
+      text: `Olá!\n\nVocê pediu acesso à Área do Responsável do Seu GRE. Use o link abaixo para entrar — ele vale por 30 minutos e só pode ser usado uma vez. Na página que abrir, toque em Entrar para concluir o acesso:\n\n${link}\n\nSe você não pediu este acesso, ignore esta mensagem.`,
     });
     await this.repo.logAccess({
       studentIds: enabledIds,
@@ -616,8 +616,8 @@ export class PortalService {
     const result = await this.emailProvider.sendEmail({
       to: email,
       subject: "Acesso à Área do Responsável — Seu GRE",
-      html: `<p>Olá, ${student.guardianName}!</p><p>A escola liberou seu acesso à Área do Responsável do Seu GRE, onde você acompanha pagamentos, relatórios e comunicados de ${student.name}.</p><p><a href="${link}">Acessar a Área do Responsável</a></p><p>O link vale por 30 minutos e só pode ser usado uma vez. Depois, você pode pedir um novo link na tela de entrada.</p>`,
-      text: `Olá, ${student.guardianName}!\n\nA escola liberou seu acesso à Área do Responsável do Seu GRE, onde você acompanha pagamentos, relatórios e comunicados de ${student.name}.\n\nAcesse: ${link}\n\nO link vale por 30 minutos e só pode ser usado uma vez. Depois, você pode pedir um novo link na tela de entrada.`,
+      html: `<p>Olá, ${student.guardianName}!</p><p>A escola liberou seu acesso à Área do Responsável do Seu GRE, onde você acompanha pagamentos, relatórios e comunicados de ${student.name}.</p><p><a href="${link}">Acessar a Área do Responsável</a></p><p>Na página que abrir, toque em Entrar para concluir o acesso. O link vale por 30 minutos e só pode ser usado uma vez. Depois, você pode pedir um novo link na tela de entrada.</p>`,
+      text: `Olá, ${student.guardianName}!\n\nA escola liberou seu acesso à Área do Responsável do Seu GRE, onde você acompanha pagamentos, relatórios e comunicados de ${student.name}.\n\nAcesse: ${link}\n\nNa página que abrir, toque em Entrar para concluir o acesso. O link vale por 30 minutos e só pode ser usado uma vez. Depois, você pode pedir um novo link na tela de entrada.`,
     });
     if (!result.success) {
       throw new AppError(

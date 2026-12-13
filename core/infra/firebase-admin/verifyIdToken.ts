@@ -169,40 +169,49 @@ export async function verifyFirebaseIdToken(
   }
   const [headerSegment, payloadSegment, signatureSegment] = parts;
   const header = decodeJsonSegment(headerSegment);
-  if (header.alg !== "RS256") {
-    throw new IdTokenVerificationError("Algoritmo do ID token inválido.");
-  }
-  const kid = header.kid;
-  if (typeof kid !== "string" || kid.length === 0) {
-    throw new IdTokenVerificationError("ID token sem `kid`.");
-  }
 
-  let certs = await fetchCerts(fetchImpl, false);
-  let pem = certs[kid];
-  if (!pem) {
-    // `kid` desconhecido pode ser rotação de chave: busca de novo
-    // uma única vez antes de recusar.
-    certs = await fetchCerts(fetchImpl, true);
-    pem = certs[kid];
-  }
-  if (!pem) {
-    throw new IdTokenVerificationError("`kid` do ID token desconhecido.");
-  }
+  // Emulador de Auth (desenvolvimento/testes locais): os tokens são
+  // emitidos sem assinatura, e o Admin SDK os aceita sem verificar
+  // a assinatura quando FIREBASE_AUTH_EMULATOR_HOST está definido.
+  // Reproduzimos o mesmo comportamento — as claims continuam
+  // validadas abaixo. Produção nunca define essa variável.
+  const emulator = Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST);
+  if (!emulator) {
+    if (header.alg !== "RS256") {
+      throw new IdTokenVerificationError("Algoritmo do ID token inválido.");
+    }
+    const kid = header.kid;
+    if (typeof kid !== "string" || kid.length === 0) {
+      throw new IdTokenVerificationError("ID token sem `kid`.");
+    }
 
-  const verifier = createVerify("RSA-SHA256");
-  verifier.update(`${headerSegment}.${payloadSegment}`);
-  verifier.end();
-  let signatureValid = false;
-  try {
-    signatureValid = verifier.verify(
-      publicKeyFromPem(pem),
-      Buffer.from(signatureSegment, "base64url")
-    );
-  } catch {
-    signatureValid = false;
-  }
-  if (!signatureValid) {
-    throw new IdTokenVerificationError("Assinatura do ID token inválida.");
+    let certs = await fetchCerts(fetchImpl, false);
+    let pem = certs[kid];
+    if (!pem) {
+      // `kid` desconhecido pode ser rotação de chave: busca de novo
+      // uma única vez antes de recusar.
+      certs = await fetchCerts(fetchImpl, true);
+      pem = certs[kid];
+    }
+    if (!pem) {
+      throw new IdTokenVerificationError("`kid` do ID token desconhecido.");
+    }
+
+    const verifier = createVerify("RSA-SHA256");
+    verifier.update(`${headerSegment}.${payloadSegment}`);
+    verifier.end();
+    let signatureValid = false;
+    try {
+      signatureValid = verifier.verify(
+        publicKeyFromPem(pem),
+        Buffer.from(signatureSegment, "base64url")
+      );
+    } catch {
+      signatureValid = false;
+    }
+    if (!signatureValid) {
+      throw new IdTokenVerificationError("Assinatura do ID token inválida.");
+    }
   }
 
   const claims = decodeJsonSegment(payloadSegment);
