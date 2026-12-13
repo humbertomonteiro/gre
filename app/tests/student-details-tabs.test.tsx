@@ -16,6 +16,12 @@ if (typeof globalThis.structuredClone !== "function") {
   globalThis.structuredClone = (value: unknown) =>
     JSON.parse(JSON.stringify(value));
 }
+// jsdom também não traz fetch (exigido na importação do Firebase Auth
+// via cadeia de imports do StudentDetailsCard).
+if (typeof globalThis.fetch !== "function") {
+  globalThis.fetch = (() =>
+    Promise.reject(new Error("fetch não disponível no teste"))) as typeof fetch;
+}
 import { Student } from "@/core/domain/entities";
 import { StudentProps } from "@/core/types/entities";
 import { ToastProvider } from "@/app/components/feedback/Toast";
@@ -65,6 +71,10 @@ jest.mock("@/app/contexts/NotesContext", () => ({
     addNote: jest.fn(),
     removeNote: jest.fn(),
   }),
+}));
+
+jest.mock("@/app/contexts/MonthlyPaymentContext", () => ({
+  useMonthlyPayment: () => ({ lateFeeConfig: null }),
 }));
 
 jest.mock("@/app/contexts/usePaymentHistory", () => ({

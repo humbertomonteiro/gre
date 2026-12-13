@@ -72,6 +72,57 @@ export function dueDateFor(year: number, month: number, dueDay: number): CivilDa
   return civilDateFromParts(year, month, dueDay);
 }
 
+/** Índice linear de uma competência (ano/mês), para comparar meses. */
+export function monthIndex(year: number, month: number): number {
+  return year * 12 + (month - 1);
+}
+
+/** A competência (mês/ano) é anterior ao mês de início do aluno? */
+export function isMonthBeforeStart(
+  supportStartDate: CivilDate,
+  month: number,
+  year: number
+): boolean {
+  const start = parseCivilDate(supportStartDate);
+  if (!start) return false;
+  return monthIndex(year, month) < monthIndex(start.year, start.month);
+}
+
+/**
+ * Data civil de vencimento da mensalidade de um aluno numa
+ * competência, ou `null` quando a competência é anterior ao mês
+ * de início do aluno (nesses meses não existe mensalidade).
+ *
+ * No mês de início, o vencimento é o dia de vencimento do aluno
+ * ou o próprio dia de início — o que for depois: quem começa
+ * depois do dia de vencimento não nasce atrasado. Nos meses
+ * seguintes vale o dia de vencimento (com clamp de fim de mês).
+ */
+export function dueDateForStudentMonth(
+  supportStartDate: CivilDate,
+  dueDay: number,
+  month: number,
+  year: number
+): CivilDate | null {
+  const start = parseCivilDate(supportStartDate);
+  if (!start) return dueDateFor(year, month, dueDay);
+  if (isMonthBeforeStart(supportStartDate, month, year)) return null;
+  const regular = dueDateFor(year, month, dueDay);
+  const isStartMonth = start.year === year && start.month === month;
+  if (isStartMonth && compareCivilDates(supportStartDate, regular) > 0) {
+    return supportStartDate;
+  }
+  return regular;
+}
+
+/** Competência anterior (mês/ano), atravessando a virada de ano. */
+export function previousMonth(
+  year: number,
+  month: number
+): { year: number; month: number } {
+  return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
+}
+
 /**
  * Data civil correspondente a um instante, no fuso informado
  * (America/Fortaleza por padrão). É assim que "hoje" é definido

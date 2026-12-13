@@ -48,4 +48,17 @@ describe("GetPaymentHistoryByStudentUseCase", () => {
     expect(result.isSuccess).toBe(true);
     expect(result.value!.map((p) => p.id)).toEqual(["p-mar", "p-jan", "p-dec"]);
   });
+
+  it("com supportStartDate, exclui registros anteriores ao início do aluno", async () => {
+    const nov = makePayment("p-nov", 11, 2026);
+    const dec = makePayment("p-dec", 12, 2026);
+    const jan = makePayment("p-jan", 1, 2027);
+    mockRepo.findByStudent.mockResolvedValue([nov, dec, jan]);
+
+    const useCase = new GetPaymentHistoryByStudentUseCase(mockRepo);
+    const result = await useCase.execute("s1", "u1", "2026-12-13");
+
+    expect(result.isSuccess).toBe(true);
+    expect(result.value!.map((p) => p.id)).toEqual(["p-jan", "p-dec"]);
+  });
 });

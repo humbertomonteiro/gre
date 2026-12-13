@@ -1,4 +1,4 @@
-import { MonthlyPayment } from "../../entities";
+import { MonthlyPayment, Student } from "../../entities";
 import { Result, AppError } from "../../../errors";
 import { MonthlyPaymentRepository } from "../../../types/entities";
 import {
@@ -13,18 +13,31 @@ import {
  * (calculada a partir de `overdueSinceDate`) acumular corretamente mês a
  * mês. A comparação usa datas civis em America/Fortaleza: no dia do
  * vencimento o pagamento ainda está pendente; atrasa no dia seguinte.
+ *
+ * Com `studentsById`, registros de competências anteriores ao mês
+ * de início do aluno (ou com vencimento anterior ao início) nunca
+ * são transicionados — mensalidade não existe antes de o aluno
+ * começar, e um registro retroativo indevido não vira atraso.
  */
 export class RecalculateOverdueStatusUseCase {
   constructor(private readonly repo: MonthlyPaymentRepository) {}
 
   async execute(
     payments: MonthlyPayment[],
-    now: Date = new Date()
+    now: Date = new Date(),
+    studentsById?: Map<string, Student>
   ): Promise<Result<void>> {
     try {
       const today = todayCivil(now);
       for (const payment of payments) {
         if (payment.status !== "pending") continue;
+
+        const student = studentsById?.get(payment.studentId);
+        if (student) {
+          if (!student.hasStartedByMonth(payment.month, payment.year)) continue;
+          if (compareCivilDates(payment.dueDate, student.supportStartDate) < 0)
+            continue;
+        }
 
         if (compareCivilDates(today, payment.dueDate) <= 0) continue;
 

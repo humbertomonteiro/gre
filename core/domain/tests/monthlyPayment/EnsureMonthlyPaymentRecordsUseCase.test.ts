@@ -2,7 +2,7 @@ import { EnsureMonthlyPaymentRecordsUseCase } from "../../use-cases/monthlyPayme
 import { MonthlyPayment, Student } from "../../entities";
 import { GRADES, MonthlyPaymentRepository } from "../../../types/entities";
 
-function makeStudent(id: string) {
+function makeStudent(id: string, supportStartDate = "2024-01-01", paymentDay = 10) {
   const result = Student.create({
     id,
     userId: "user-1",
@@ -13,9 +13,9 @@ function makeStudent(id: string) {
     schoolName: "Escola",
     guardianName: "Responsável",
     phone: "11999999999",
-    supportStartDate: "2024-01-01",
+    supportStartDate,
     monthlyPaymentCents: 20000,
-    paymentDay: 10,
+    paymentDay,
   });
   if (!result.isSuccess) throw result.error;
   return result.value!;
@@ -71,5 +71,78 @@ describe("EnsureMonthlyPaymentRecordsUseCase", () => {
     expect(result.isSuccess).toBe(true);
     expect(mockRepo.save).not.toHaveBeenCalled();
     expect(result.value).toEqual([existing]);
+  });
+
+  it("não cria registro para mês anterior ao início do aluno (regressão do bug)", async () => {
+    mockRepo.findByUserAndMonth.mockResolvedValue([]);
+    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo);
+    const alunoDezembro = makeStudent("s1", "2026-12-13");
+
+    const result = await useCase.execute("user-1", [alunoDezembro], 11, 2026);
+
+    expect(result.isSuccess).toBe(true);
+    expect(mockRepo.save).not.toHaveBeenCalled();
+    expect(result.value).toEqual([]);
+  });
+
+  it("ignora registro retroativo já gravado para mês anterior ao início", async () => {
+    const retroativo = MonthlyPayment.create({
+      id: "p-retro",
+      studentId: "s1",
+      userId: "user-1",
+      month: 11,
+      year: 2026,
+      dueDay: 10,
+      dueDate: "2026-11-10",
+      expectedValueCents: 20000,
+      status: "overdue",
+      overdueSinceDate: "2026-11-10",
+      createdAt: new Date(),
+    }).value!;
+    mockRepo.findByUserAndMonth.mockResolvedValue([retroativo]);
+    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo);
+
+    const result = await useCase.execute(
+      "user-1",
+      [makeStudent("s1", "2026-12-13")],
+      11,
+      2026
+    );
+
+    expect(result.isSuccess).toBe(true);
+    expect(result.value).toEqual([]);
+    expect(mockRepo.save).not.toHaveBeenCalled();
+  });
+
+  it("no mês de início após o dia de vencimento, vence no dia de início", async () => {
+    mockRepo.findByUserAndMonth.mockResolvedValue([]);
+    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo);
+
+    const result = await useCase.execute(
+      "user-1",
+      [makeStudent("s1", "2026-12-13", 10)],
+      12,
+      2026
+    );
+
+    expect(result.isSuccess).toBe(true);
+    expect(result.value).toHaveLength(1);
+    expect(result.value![0].dueDate).toBe("2026-12-13");
+    expect(result.value![0].status).toBe("pending");
+  });
+
+  it("virada de ano: aluno de dezembro ganha registro em janeiro seguinte", async () => {
+    mockRepo.findByUserAndMonth.mockResolvedValue([]);
+    const useCase = new EnsureMonthlyPaymentRecordsUseCase(mockRepo);
+
+    const result = await useCase.execute(
+      "user-1",
+      [makeStudent("s1", "2026-12-13", 10)],
+      1,
+      2027
+    );
+
+    expect(result.value).toHaveLength(1);
+    expect(result.value![0].dueDate).toBe("2027-01-10");
   });
 });

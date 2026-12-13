@@ -7,6 +7,9 @@ import {
   diffCalendarMonthsCivil,
   diffDaysCivil,
   dueDateFor,
+  dueDateForStudentMonth,
+  isMonthBeforeStart,
+  previousMonth,
   formatCivilDateBR,
   isCivilDate,
   parseCivilDate,
@@ -110,6 +113,36 @@ describe("civilDate (datas civis YYYY-MM-DD)", () => {
       expect(diffCalendarMonthsCivil("2026-02-05", "2026-01-10")).toBe(1);
       expect(diffCalendarMonthsCivil("2026-03-01", "2026-01-10")).toBe(2);
       expect(diffCalendarMonthsCivil("2027-01-15", "2026-12-20")).toBe(1);
+    });
+  });
+
+  describe("dueDateForStudentMonth / isMonthBeforeStart (mês de início)", () => {
+    it("mês anterior ao início não tem mensalidade", () => {
+      expect(isMonthBeforeStart("2026-12-13", 11, 2026)).toBe(true);
+      expect(isMonthBeforeStart("2026-12-13", 12, 2026)).toBe(false);
+      expect(isMonthBeforeStart("2027-01-05", 12, 2026)).toBe(true);
+      expect(dueDateForStudentMonth("2026-12-13", 10, 11, 2026)).toBeNull();
+      expect(dueDateForStudentMonth("2026-12-13", 10, 12, 2025)).toBeNull();
+    });
+
+    it("no mês de início, quem começa depois do vencimento vence no dia de início", () => {
+      expect(dueDateForStudentMonth("2026-12-13", 10, 12, 2026)).toBe("2026-12-13");
+      expect(dueDateForStudentMonth("2026-12-10", 10, 12, 2026)).toBe("2026-12-10");
+    });
+
+    it("no mês de início, quem começa antes do vencimento vence no dia normal", () => {
+      expect(dueDateForStudentMonth("2026-12-05", 10, 12, 2026)).toBe("2026-12-10");
+    });
+
+    it("meses seguintes usam o dia normal com clamp (fevereiro dia 31)", () => {
+      expect(dueDateForStudentMonth("2026-12-13", 10, 1, 2027)).toBe("2027-01-10");
+      expect(dueDateForStudentMonth("2026-01-15", 31, 2, 2026)).toBe("2026-02-28");
+      expect(dueDateForStudentMonth("2026-02-10", 31, 2, 2026)).toBe("2026-02-28");
+    });
+
+    it("previousMonth atravessa a virada de ano", () => {
+      expect(previousMonth(2027, 1)).toEqual({ year: 2026, month: 12 });
+      expect(previousMonth(2026, 12)).toEqual({ year: 2026, month: 11 });
     });
   });
 
