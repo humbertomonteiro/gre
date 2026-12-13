@@ -38,6 +38,38 @@ function isActive(pathname: string, href: string, exact: boolean) {
   return exact ? pathname === href : pathname.startsWith(href);
 }
 
+function SidebarUser({
+  name,
+  email,
+  initials,
+  onLogout,
+}: {
+  name?: string;
+  email?: string;
+  initials: string;
+  onLogout: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 px-2 py-2 rounded-xl hover:bg-slate-50 transition-colors">
+      <div className="w-8 h-8 bg-linear-to-br from-blue-500 to-blue-700 rounded-full flex items-center justify-center shrink-0">
+        <span className="text-xs font-bold text-white">{initials}</span>
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-semibold text-slate-800 truncate">{name}</p>
+        <p className="text-xs text-slate-400 truncate">{email}</p>
+      </div>
+      <button
+        onClick={onLogout}
+        title="Sair"
+        className="p-1.5 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-500 transition-colors"
+      >
+        <LogOut className="w-4 h-4" />
+      </button>
+    </div>
+  );
+}
+
+
 function NavItem({
   item,
   pathname,
@@ -197,7 +229,7 @@ function NotificationPanel({ onClose }: { onClose: () => void }) {
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, logout } = useUser();
+  const { user, isLoading, signOut } = useUser();
   const { overdueCount, pendingTodayItems } = useMonthlyPayment();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -205,6 +237,14 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const notifRef = useRef<HTMLDivElement>(null);
 
   const notifTotal = overdueCount + pendingTodayItems.length;
+
+  // Guard de sessão: só redireciona depois do primeiro estado
+  // definitivo do Firebase Auth (sem "bounce" no F5).
+  useEffect(() => {
+    if (!isLoading && !user) {
+      router.replace("/login");
+    }
+  }, [isLoading, user, router]);
 
   // Fecha o painel ao clicar fora
   useEffect(() => {
@@ -217,8 +257,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await signOut();
     router.push("/login");
   };
 
@@ -235,26 +275,17 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     navigation.find((n) => isActive(pathname, n.href, n.exact))?.name ??
     "Dashboard";
 
-  const SidebarUser = () => (
-    <div className="flex items-center gap-3 px-2 py-2 rounded-xl hover:bg-slate-50 transition-colors">
-      <div className="w-8 h-8 bg-linear-to-br from-blue-500 to-blue-700 rounded-full flex items-center justify-center shrink-0">
-        <span className="text-xs font-bold text-white">{initials}</span>
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold text-slate-800 truncate">
-          {user?.name}
-        </p>
-        <p className="text-xs text-slate-400 truncate">{user?.email}</p>
-      </div>
-      <button
-        onClick={handleLogout}
-        title="Sair"
-        className="p-1.5 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-500 transition-colors"
+  if (isLoading || !user) {
+    return (
+      <div
+        className="flex h-screen items-center justify-center bg-slate-50"
+        role="status"
+        aria-live="polite"
       >
-        <LogOut className="w-4 h-4" />
-      </button>
-    </div>
-  );
+        <p className="text-sm text-slate-500">Carregando sua sessão…</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-slate-50 overflow-hidden">
@@ -282,7 +313,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="shrink-0 border-t border-slate-100 p-3">
-          <SidebarUser />
+          <SidebarUser name={user?.name} email={user?.email} initials={initials} onLogout={handleLogout} />
         </div>
       </aside>
 
@@ -326,7 +357,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             </nav>
 
             <div className="shrink-0 border-t border-slate-100 p-3">
-              <SidebarUser />
+              <SidebarUser name={user?.name} email={user?.email} initials={initials} onLogout={handleLogout} />
             </div>
           </aside>
         </div>

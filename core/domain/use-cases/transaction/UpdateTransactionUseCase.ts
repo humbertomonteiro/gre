@@ -1,4 +1,4 @@
-import { AppError, Result } from "../../../errors";
+import { AppError, Result, toAppError } from "../../../errors";
 import { Transaction } from "../../entities";
 import { UpdateTransactionProps } from "../../../types/entities";
 import { TransactionRepository } from "../../../types/repositories";
@@ -18,16 +18,20 @@ export class UpdateTransactionUseCase {
 
     const transactionUpdated = transaction.update(updates);
     if (!transactionUpdated.isSuccess || !transactionUpdated.value) {
-      return Result.failure(transactionUpdated.error!);
+      return Result.failure(
+        transactionUpdated.error ??
+          new AppError("Erro ao atualizar transação", 400)
+      );
     }
 
     try {
-      await this.transactionRepository.update(id, transactionUpdated.value);
-      return Result.success(transactionUpdated.value);
-    } catch (error: any) {
-      return Result.failure(
-        new AppError(error.message || "Erro ao atualizar transação", 500)
+      await this.transactionRepository.update(
+        id,
+        transactionUpdated.value.toDTO()
       );
+      return Result.success(transactionUpdated.value);
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao atualizar transação"));
     }
   }
 }

@@ -1,6 +1,7 @@
 import {
   createContext,
   ReactNode,
+  useCallback,
   useContext,
   useState,
   useEffect,
@@ -24,31 +25,43 @@ export const ClasseContext = createContext<ClassesContextType | undefined>(
 
 export function ClassesProvider({ children }: { children: ReactNode }) {
   const [classes, setClasses] = useState<ClassEntity[]>([]);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const { user } = useUser();
+  const userId = user?.id ?? null;
 
-  // 1. função para buscar do backend apenas quando necessário
-  const refresh = async () => {
-    if (!user?.id) return;
+  const refresh = useCallback(async () => {
+    if (!userId) return;
 
     const getClassesUseCase = makeGetClassesByUserIdUseCase();
-    const result = await getClassesUseCase.execute(user.id);
+    const result = await getClassesUseCase.execute(userId);
 
-    if (result.isSuccess && result.value) {
-      setClasses(result.value);
-    }
-  };
+    setClasses(result.isSuccess && result.value ? result.value : []);
+    setLoadedFor(userId);
+  }, [userId]);
 
-  // 2. busca inicial (somente 1x após saber o user.id)
   useEffect(() => {
-    console.log("Passei pelo useEffect");
-    refresh();
-  }, [user?.id]);
+    let cancelled = false;
+    (async () => {
+      if (!userId) return;
+      const getClassesUseCase = makeGetClassesByUserIdUseCase();
+      const result = await getClassesUseCase.execute(userId);
+      if (cancelled) return;
+      setClasses(result.isSuccess && result.value ? result.value : []);
+      setLoadedFor(userId);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
-  // 3. Funções reativas (não recarregam tudo)
+  // Sem sessão (ou trocando de usuário), nada do usuário anterior aparece.
+  const visibleClasses = loadedFor === userId && userId ? classes : [];
+
   const addClass = (c: ClassProps) => {
     const result = ClassEntity.create(c);
     if (result.isSuccess && result.value) {
-      setClasses((prev) => [...prev, result.value!]);
+      const created = result.value;
+      setClasses((prev) => [...prev, created]);
     }
   };
 
@@ -61,7 +74,7 @@ export function ClassesProvider({ children }: { children: ReactNode }) {
   };
 
   const value = {
-    classes,
+    classes: visibleClasses,
     refresh,
     addClass,
     updateClass,

@@ -3,72 +3,157 @@
 import {
   createContext,
   ReactNode,
+  useCallback,
   useContext,
-  useState,
   useEffect,
+  useRef,
+  useState,
 } from "react";
-import { User } from "@/core/domain/entities";
+import { makeAuthProvider } from "@/core/main/factories/auth/makeAuthProvider";
+import { makeLoginUserUseCase } from "@/core/main/factories/auth/makeLoginUserUseCase";
+import { FirebaseUserRepository } from "@/core/infra/firebase/repositories/FirebaseUserRepository";
+
+/** Perfil público do usuário logado (nunca contém credenciais). */
+export interface SessionUser {
+  id: string;
+  name: string;
+  email: string;
+}
 
 interface AuthContextType {
-  user: User | null;
-  token: string | null;
-  login: (user: User, token: string) => void;
-  logout: () => void;
+  user: SessionUser | null;
+  /** true até o primeiro estado definitivo da sessão ser conhecido. */
   isLoading: boolean;
+  signIn: (email: string, password: string) => Promise<{ error?: string }>;
+  signOut: () => Promise<void>;
+  resetPassword: (email: string) => Promise<{ error?: string }>;
 }
 
 export const UserContext = createContext<AuthContextType | undefined>(
   undefined
 );
 
+// Cookie apenas de presença (valor fixo "1") para o proxy decidir
+// redirecionamentos de UX. Não carrega token nem prova identidade:
+// a barreira real são as regras do Firestore + este guard no cliente.
+const SESSION_COOKIE = "gre-session";
+
+function setPresenceCookie() {
+  document.cookie = `${SESSION_COOKIE}=1; path=/; max-age=${60 * 60 * 24 * 30}; SameSite=Lax`;
+}
+
+function clearPresenceCookie() {
+  document.cookie = `${SESSION_COOKIE}=; path=/; max-age=0; SameSite=Lax`;
+  // Limpa o cookie legado que carregava o token.
+  document.cookie = "auth-token=; path=/; max-age=0; SameSite=Lax";
+}
+
 export function UserProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<SessionUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const authRef = useRef(makeAuthProvider());
+  const userRepositoryRef = useRef(new FirebaseUserRepository());
 
-  // Carregar dados do localStorage ao inicializar
   useEffect(() => {
-    const storedUser = localStorage.getItem("user");
-    const storedToken = localStorage.getItem("token");
-
-    if (storedUser && storedToken) {
-      setUser(JSON.parse(storedUser));
-      setToken(storedToken);
-      // Restaura o cookie caso tenha expirado mas o localStorage ainda tenha sessão
-      document.cookie = `auth-token=${storedToken}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`;
-    }
-
-    setIsLoading(false);
-  }, []);
-
-  const login = (userData: User, userToken: string) => {
-    setUser(userData);
-    setToken(userToken);
-
-    localStorage.setItem("user", JSON.stringify(userData));
-    localStorage.setItem("token", userToken);
-
-    // Cookie para o middleware de proteção de rotas (7 dias)
-    document.cookie = `auth-token=${userToken}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`;
-  };
-
-  const logout = () => {
-    setUser(null);
-    setToken(null);
-
+    // Remove resquícios da sessão antiga (DTO + token em localStorage).
     localStorage.removeItem("user");
     localStorage.removeItem("token");
 
-    // Remove o cookie de auth
-    document.cookie = "auth-token=; path=/; max-age=0";
-  };
+    let active = true;
 
-  const value = {
+    const unsubscribe = authRef.current.onAuthStateChanged(
+      async (authUser) => {
+        if (!authUser) {
+          if (active) {
+            setUser(null);
+            setIsLoading(false);
+          }
+          clearPresenceCookie();
+          return;
+        }
+
+        try {
+          const profile = await userRepositoryRef.current.findByUid(
+            authUser.userId
+          );
+          if (!active) return;
+          setUser({
+            id: profile.id,
+            name: profile.name,
+            email: profile.email,
+          });
+          setPresenceCookie();
+        } catch {
+          // Conta sem perfil (ou erro de rede): não mantém meia-sessão.
+          if (active) setUser(null);
+          clearPresenceCookie();
+          await authRef.current.logout().catch(() => undefined);
+        } finally {
+          if (active) setIsLoading(false);
+        }
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const signIn = useCallback(
+    async (email: string, password: string): Promise<{ error?: string }> => {
+      const loginUser = makeLoginUserUseCase();
+      const result = await loginUser.execute({ email, password });
+
+      if (!result.isSuccess || !result.value) {
+        return {
+          error: result.error?.message ?? "Erro ao fazer login. Tente novamente.",
+        };
+      }
+
+      // O onAuthStateChanged popula o usuário; aqui só confirmamos.
+      setUser({
+        id: result.value.id,
+        name: result.value.name,
+        email: result.value.email,
+      });
+      setPresenceCookie();
+      return {};
+    },
+    []
+  );
+
+  const signOut = useCallback(async () => {
+    setUser(null);
+    clearPresenceCookie();
+    localStorage.removeItem("user");
+    localStorage.removeItem("token");
+    await authRef.current.logout();
+  }, []);
+
+  const resetPassword = useCallback(
+    async (email: string): Promise<{ error?: string }> => {
+      try {
+        await authRef.current.sendPasswordReset(email);
+        return {};
+      } catch (error) {
+        return {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Não foi possível enviar o e-mail de recuperação.",
+        };
+      }
+    },
+    []
+  );
+
+  const value: AuthContextType = {
     user,
-    token,
-    login,
-    logout,
     isLoading,
+    signIn,
+    signOut,
+    resetPassword,
   };
 
   return <UserContext.Provider value={value}>{children}</UserContext.Provider>;

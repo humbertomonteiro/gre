@@ -1,6 +1,6 @@
 import { ClassEntity } from "../../entities";
 import { ClassRepository } from "@/core/types/repositories";
-import { AppError, Result } from "../../../errors";
+import { AppError, Result, toAppError } from "../../../errors";
 
 export class GetsClassesByUserIdUseCase {
   constructor(private readonly classRepository: ClassRepository) {}
@@ -14,10 +14,8 @@ export class GetsClassesByUserIdUseCase {
       }
 
       return Result.success(classes);
-    } catch (error: any) {
-      return Result.failure(
-        new AppError(error.message || "Erro ao buscar turmas", 500)
-      );
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao buscar turmas"));
     }
   }
 }

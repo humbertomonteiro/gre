@@ -6,7 +6,6 @@ import {
   useContext,
   useState,
   useEffect,
-  useCallback,
   useMemo,
 } from "react";
 import { MonthlyPayment } from "@/core/domain/entities";
@@ -91,29 +90,34 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   const { user } = useUser();
   const { students } = useStudent();
 
-  const now = new Date();
+  const [now] = useState(() => new Date());
   const [viewMonth, setViewMonth] = useState(now.getMonth() + 1);
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [records, setRecords] = useState<MonthlyPayment[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const userId = user?.id ?? null;
 
   // ── carregar registros do Firestore para o mês atual ─────────────────────
-  const loadRecords = useCallback(async () => {
-    if (!user?.id || students.length === 0) return;
-    setIsLoading(true);
-    try {
-      const uc = makeGetMonthlyPaymentsByMonthUseCase();
-      const result = await uc.execute(user.id, viewMonth, viewYear);
-      if (result.isSuccess && result.value) setRecords(result.value);
-      else setRecords([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [user?.id, viewMonth, viewYear, students.length]);
-
   useEffect(() => {
-    loadRecords();
-  }, [loadRecords]);
+    let cancelled = false;
+    (async () => {
+      if (!userId || students.length === 0) return;
+      const uc = makeGetMonthlyPaymentsByMonthUseCase();
+      const result = await uc.execute(userId, viewMonth, viewYear);
+      if (cancelled) return;
+      setRecords(result.isSuccess && result.value ? result.value : []);
+      setLoadedKey(`${userId}-${viewMonth}-${viewYear}`);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, viewMonth, viewYear, students.length]);
+
+  // O carregamento é derivado de "ainda não carregou para esta chave".
+  const isLoading =
+    userId !== null &&
+    students.length > 0 &&
+    loadedKey !== `${userId}-${viewMonth}-${viewYear}`;
 
   // ── montar a view combinada: um item por aluno ────────────────────────────
   const monthView = useMemo<StudentPaymentView[]>(() => {
@@ -151,7 +155,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
         v.computedStatus === "pending" &&
         v.student.paymentDay === todayDay
     );
-  }, [monthView, viewMonth, viewYear]);
+  }, [monthView, viewMonth, viewYear, now]);
 
   // ── navegação ────────────────────────────────────────────────────────────
   const goToPrevMonth = () => {

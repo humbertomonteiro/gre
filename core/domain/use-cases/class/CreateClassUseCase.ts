@@ -1,7 +1,7 @@
 import { ClassEntity } from "../../entities/Class";
 import { ClassProps } from "../../../types/entities";
 import { ClassRepository } from "@/core/types/repositories";
-import { Result, AppError } from "../../../errors";
+import { Result, toAppError } from "../../../errors";
 
 export class CreateClassUseCase {
   constructor(private readonly classRepository: ClassRepository) {}
@@ -16,12 +16,8 @@ export class CreateClassUseCase {
     try {
       await this.classRepository.save(classOrError.value);
       return Result.success(classOrError.value);
-    } catch (error: any) {
-      return Result.failure(
-        new AppError(
-          error.message || "Erro ao criar turma, tente novamente mais tarde"
-        )
-      );
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao criar turma, tente novamente mais tarde"));
     }
   }
 }

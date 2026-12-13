@@ -1,7 +1,7 @@
 import { Transaction } from "../../entities/Transaction";
 import { TransactionProps } from "../../../types/entities";
 import { TransactionRepository } from "../../../types/repositories";
-import { AppError, Result } from "../../../errors";
+import { Result, toAppError } from "../../../errors";
 
 export class CreateTransactionUseCase {
   constructor(private readonly transactionRepository: TransactionRepository) {}
@@ -29,10 +29,8 @@ export class CreateTransactionUseCase {
     try {
       await this.transactionRepository.save(transaction);
       return Result.success(transaction);
-    } catch (error: any) {
-      return Result.failure(
-        new AppError(error.message || "Erro ao criar transação", 500)
-      );
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao criar transação"));
     }
   }
 }

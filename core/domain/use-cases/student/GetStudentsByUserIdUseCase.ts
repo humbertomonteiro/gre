@@ -1,6 +1,6 @@
 import { Student } from "../../entities";
 import { StudentRepository } from "../../../types/repositories";
-import { AppError, Result } from "../../../errors";
+import { AppError, Result, toAppError } from "../../../errors";
 
 export class GetStudentsByUserIdUseCase {
   constructor(private readonly studentRepository: StudentRepository) {}
@@ -14,10 +14,8 @@ export class GetStudentsByUserIdUseCase {
       }
 
       return Result.success(students);
-    } catch (error: any) {
-      return Result.failure(
-        new AppError(error.message || "Erro ao buscar estudantes", 500)
-      );
+    } catch (error) {
+      return Result.failure(toAppError(error, "Erro ao buscar estudantes"));
     }
   }
 }
