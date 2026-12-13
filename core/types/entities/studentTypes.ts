@@ -26,6 +26,18 @@ export interface PaymentHistory {
   value: number;
 }
 
+/**
+ * Consentimento do responsável para receber lembretes por WhatsApp
+ * (LGPD). Sem `granted: true` registrado, o sistema não envia
+ * lembretes para o aluno. `at` é a data/hora ISO da autorização e
+ * `source` indica onde ela foi registrada (ex.: "cadastro", "edicao").
+ */
+export interface GuardianWhatsappConsent {
+  granted: boolean;
+  at?: string;
+  source?: string;
+}
+
 export interface StudentProps {
   id: string;
   userId: string;
@@ -37,6 +49,7 @@ export interface StudentProps {
   schoolName: string;
   guardianName: string;
   phone: string;
+  guardianWhatsappConsent?: GuardianWhatsappConsent | null;
 
   address?: string | null;
   cognitiveDifficulty?: string | null;
@@ -66,6 +79,7 @@ export interface CreateStudentDTO {
   paymentDay: number;
   supportStartDate: Date;
 
+  guardianWhatsappConsent?: GuardianWhatsappConsent | null;
   address?: string | null;
   cognitiveDifficulty?: string | null;
   schoolDifficulty?: string[] | null;

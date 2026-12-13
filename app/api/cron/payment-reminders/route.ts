@@ -45,6 +45,8 @@ export async function GET(request: Request) {
 
   let usersProcessed = 0;
   let remindersSent = 0;
+  let remindersSkipped = 0;
+  const skipReasons: Record<string, number> = {};
   const errors: string[] = [];
 
   for (const [userId, students] of studentsByUser) {
@@ -80,6 +82,10 @@ export async function GET(request: Request) {
       }
 
       remindersSent += sendResult.value?.sent ?? 0;
+      for (const skip of sendResult.value?.skipped ?? []) {
+        remindersSkipped++;
+        skipReasons[skip.reason] = (skipReasons[skip.reason] ?? 0) + 1;
+      }
       usersProcessed++;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -87,5 +93,12 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.json({ ok: true, usersProcessed, remindersSent, errors });
+  return NextResponse.json({
+    ok: true,
+    usersProcessed,
+    remindersSent,
+    remindersSkipped,
+    skipReasons,
+    errors,
+  });
 }

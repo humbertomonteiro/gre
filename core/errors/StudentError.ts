@@ -13,6 +13,7 @@ export type StudentErrorFild =
   | "schoolName"
   | "address"
   | "cognitiveDifficulty"
+  | "guardianWhatsappConsent"
   | "userId";
 
 export class StudentError extends AppError {

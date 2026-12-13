@@ -32,6 +32,7 @@ const COLLECTIONS = [
   "repositories", // transações (nome histórico)
   "notes",
   "monthlyPayments",
+  "whatsappSettings",
 ];
 
 let problems = 0;

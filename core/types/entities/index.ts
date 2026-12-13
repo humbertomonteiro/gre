@@ -3,6 +3,7 @@ import {
   StudentProps,
   UpdateStudentDTO,
   StudentRepository,
+  GuardianWhatsappConsent,
   GRADES,
   Grade,
 } from "./studentTypes";
@@ -28,6 +29,7 @@ export type {
   StudentProps,
   UpdateStudentDTO,
   StudentRepository,
+  GuardianWhatsappConsent,
   Grade,
   TransactionProps,
   UpdateTransactionProps,

@@ -40,6 +40,7 @@ export default function NewStudentPage() {
     cognitiveDifficulty: "",
   });
 
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -75,6 +76,13 @@ export default function NewStudentPage() {
         schoolName: formData.schoolName,
         guardianName: formData.guardianName,
         phone: formData.phone,
+        guardianWhatsappConsent: whatsappConsent
+          ? {
+              granted: true,
+              at: new Date().toISOString(),
+              source: "cadastro",
+            }
+          : { granted: false },
         monthlyPayment: Number.parseFloat(formData.monthlyPayment),
         paymentDay: Number.parseInt(formData.paymentDay),
         supportStartDate: new Date(formData.supportStartDate),
@@ -208,6 +216,26 @@ export default function NewStudentPage() {
                     disabled={isLoading}
                   />
                 </div>
+              </div>
+
+              {/* Consentimento de WhatsApp (LGPD) */}
+              <div className="md:col-span-2">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={whatsappConsent}
+                    onChange={(e) => setWhatsappConsent(e.target.checked)}
+                    disabled={isLoading}
+                    className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-400"
+                  />
+                  <span className="text-sm text-slate-700">
+                    Responsável autorizou receber lembretes por WhatsApp
+                    <span className="block text-xs text-slate-500 mt-0.5">
+                      Sem essa autorização, o sistema não envia lembretes de
+                      mensalidade para o responsável (LGPD).
+                    </span>
+                  </span>
+                </label>
               </div>
             </div>
           </div>
