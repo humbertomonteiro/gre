@@ -24,21 +24,18 @@ import {
   StatCardsSkeleton,
 } from "@/app/components/feedback/Skeleton";
 import ErrorState from "@/app/components/feedback/ErrorState";
+import { formatCents } from "@/core/application/money/money";
+import { formatCivilDateBR, parseCivilDate, todayCivil } from "@/core/application/dates/civilDate";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
-function currency(value: number) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value);
+function currency(cents: number) {
+  return formatCents(cents);
 }
 
-function sameMonth(date: Date, ref: Date) {
-  return (
-    date.getMonth() === ref.getMonth() &&
-    date.getFullYear() === ref.getFullYear()
-  );
+function sameMonth(civilDate: string, ref: { year: number; month: number }) {
+  const parts = parseCivilDate(civilDate);
+  return !!parts && parts.year === ref.year && parts.month === ref.month;
 }
 
 // ─── sub-components ─────────────────────────────────────────────────────────
@@ -155,21 +152,19 @@ export default function DashboardPage() {
   };
 
   const now = new Date();
-  const today = now.getDate();
+  const todayParts = parseCivilDate(todayCivil(now))!;
+  const today = todayParts.day;
 
   // ── Financial stats ──────────────────────────────────────────────────────
-  const thisMonth = transactions.filter((t) => {
-    const d = t.date instanceof Date ? t.date : new Date(t.date);
-    return sameMonth(d, now);
-  });
+  const thisMonth = transactions.filter((t) => sameMonth(t.date, todayParts));
 
   const recebidoMes = thisMonth
     .filter((t) => t.type === "income" && t.status === "paid")
-    .reduce((s, t) => s + t.value, 0);
+    .reduce((s, t) => s + t.valueCents, 0);
 
   const aReceberMes = thisMonth
     .filter((t) => t.type === "income" && t.status === "pending")
-    .reduce((s, t) => s + t.value, 0);
+    .reduce((s, t) => s + t.valueCents, 0);
 
   // ── Students with payment in next 7 days ────────────────────────────────
   const pagamentosProximos = students
@@ -180,7 +175,7 @@ export default function DashboardPage() {
     .sort((a, b) => a.paymentDay - b.paymentDay);
 
   // ── Mensalidade ideal (soma de todos os alunos ativos) ──────────────────
-  const mensalidadeIdeal = students.reduce((s, st) => s + st.monthlyPayment, 0);
+  const mensalidadeIdeal = students.reduce((s, st) => s + st.monthlyPaymentCents, 0);
 
   // ── Greeting ─────────────────────────────────────────────────────────────
   const hour = now.getHours();
@@ -400,7 +395,7 @@ export default function DashboardPage() {
                     </div>
                     <div className="text-right">
                       <p className="text-sm font-semibold text-slate-800">
-                        {currency(s.monthlyPayment)}
+                        {currency(s.monthlyPaymentCents)}
                       </p>
                       <span
                         className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${
@@ -445,8 +440,7 @@ export default function DashboardPage() {
             <div className="space-y-2">
               {upcomingBirthdays.slice(0, 5).map((b) => {
                 const isToday =
-                  b.nextBirthday.getDate() === today &&
-                  b.nextBirthday.getMonth() === now.getMonth();
+                  b.nextBirthday === todayCivil(now);
                 return (
                   <div
                     key={b.id}
@@ -475,7 +469,7 @@ export default function DashboardPage() {
                     </div>
                     <div className="text-right">
                       <p className="text-xs font-medium text-slate-700">
-                        {b.nextBirthday.toLocaleDateString("pt-BR", {
+                        {formatCivilDateBR(b.nextBirthday, {
                           day: "2-digit",
                           month: "short",
                         })}
@@ -560,7 +554,6 @@ export default function DashboardPage() {
             {transactions.slice(0, 5).map((t) => {
               const isIncome = t.type === "income";
               const isPaid = t.status === "paid";
-              const d = t.date instanceof Date ? t.date : new Date(t.date);
               return (
                 <div
                   key={t.id}
@@ -583,7 +576,7 @@ export default function DashboardPage() {
                         {t.description ?? (isIncome ? "Receita" : "Despesa")}
                       </p>
                       <p className="text-xs text-slate-500">
-                        {d.toLocaleDateString("pt-BR")}
+                        {formatCivilDateBR(t.date)}
                       </p>
                     </div>
                   </div>
@@ -593,7 +586,7 @@ export default function DashboardPage() {
                         isIncome ? "text-green-700" : "text-red-700"
                       }`}
                     >
-                      {isIncome ? "+" : "-"} {currency(t.value)}
+                      {isIncome ? "+" : "-"} {currency(t.valueCents)}
                     </span>
                     <span
                       className={`hidden sm:flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${

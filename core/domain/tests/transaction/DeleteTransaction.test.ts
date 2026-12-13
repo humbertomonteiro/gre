@@ -22,10 +22,10 @@ describe("DeleteTransactionUseCase", () => {
     const transactionResult = Transaction.create({
       id: "tx-1",
       userId: "user-1",
-      value: 100,
+      valueCents: 10000,
       type: "income",
       status: "pending",
-      date: new Date(),
+      date: "2026-03-15",
       description: "Mensalidade",
     });
 

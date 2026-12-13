@@ -5,6 +5,7 @@ import { makeAdminStudentRepository } from "@/core/main/factories/student/admin/
 import { makeAdminEnsureMonthlyPaymentRecordsUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminEnsureMonthlyPaymentRecordsUseCase";
 import { makeAdminRecalculateOverdueStatusUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminRecalculateOverdueStatusUseCase";
 import { makeAdminSendPaymentRemindersUseCase } from "@/core/main/factories/monthlyPayment/admin/makeAdminSendPaymentRemindersUseCase";
+import { parseCivilDate, todayCivil } from "@/core/application/dates/civilDate";
 
 // Requer Node.js (Firebase Admin SDK não roda em Edge runtime).
 export const runtime = "nodejs";
@@ -30,8 +31,12 @@ export async function GET(request: Request) {
   }
 
   const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = now.getFullYear();
+  // Competência do mês corrente pela data civil em
+  // America/Fortaleza (o servidor roda em UTC; sem isso, nas
+  // primeiras horas do dia 1º o cron geraria o mês errado).
+  const today = parseCivilDate(todayCivil(now))!;
+  const month = today.month;
+  const year = today.year;
 
   const studentRepo = makeAdminStudentRepository();
   const paymentRepo = new AdminMonthlyPaymentRepository();

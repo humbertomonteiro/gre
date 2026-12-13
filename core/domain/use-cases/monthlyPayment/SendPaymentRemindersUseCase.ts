@@ -1,4 +1,3 @@
-import { format } from "date-fns";
 import { MonthlyPayment, Student } from "../../entities";
 import { Result, AppError } from "../../../errors";
 import {
@@ -17,6 +16,7 @@ import {
   buildOverdueReminderEmail,
   buildUpcomingReminderEmail,
 } from "../../../application/email/paymentReminderEmailTemplates";
+import { todayCivil } from "../../../application/dates/civilDate";
 
 /**
  * Lembrete não enviado, com o motivo (nunca marcado como enviado).
@@ -275,6 +275,6 @@ function markChannelSent(
   const updated = { ...log };
   if (reminderType === "upcoming") updated.upcomingSentAt = now;
   else if (reminderType === "dueToday") updated.dueTodaySentAt = now;
-  else updated.lastOverdueReminderDate = format(now, "yyyy-MM-dd");
+  else updated.lastOverdueReminderDate = todayCivil(now);
   return updated;
 }

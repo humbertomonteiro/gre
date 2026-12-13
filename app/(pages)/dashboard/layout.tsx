@@ -180,7 +180,7 @@ function NotificationPanel({ onClose }: { onClose: () => void }) {
                         {new Intl.NumberFormat("pt-BR", {
                           style: "currency",
                           currency: "BRL",
-                        }).format(item.expectedValue)}
+                        }).format(item.expectedValueCents / 100)}
                       </p>
                     </div>
                   </Link>
@@ -213,7 +213,7 @@ function NotificationPanel({ onClose }: { onClose: () => void }) {
                         {new Intl.NumberFormat("pt-BR", {
                           style: "currency",
                           currency: "BRL",
-                        }).format(item.expectedValue)}
+                        }).format(item.expectedValueCents / 100)}
                       </p>
                     </div>
                   </Link>

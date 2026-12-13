@@ -13,12 +13,21 @@ import { makeGetTudentByUserIdUseCase } from "@/core/main/factories/student/make
 import { useUser } from "./UserContext";
 import { StudentProps } from "@/core/types/entities";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
+import {
+  CivilDate,
+  civilDateFromParts,
+  compareCivilDates,
+  parseCivilDate,
+  todayCivil,
+} from "@/core/application/dates/civilDate";
 
 export interface BirthdayInfo {
   id: string;
   name: string;
-  birthDate: Date;
-  nextBirthday: Date;
+  /** Data civil de nascimento ("YYYY-MM-DD"). */
+  birthDate: CivilDate;
+  /** Data civil do próximo aniversário ("YYYY-MM-DD"). */
+  nextBirthday: CivilDate;
   ageTurning: number;
 }
 
@@ -42,46 +51,42 @@ export const StudentContext = createContext<StudentsContextType | undefined>(
 
 // ---------- Helpers ----------
 function calculateBirthdays(students: Student[]): BirthdayInfo[] {
-  const today = new Date();
+  const today = todayCivil();
+  const todayParts = parseCivilDate(today)!;
 
   return students
-    .map((s) => {
-      const birth = new Date(s.birthDate);
+    .flatMap((s) => {
+      const birth = parseCivilDate(s.birthDate);
+      if (!birth) return [];
 
-      // aniversário deste ano
-      let next = new Date(
-        today.getFullYear(),
-        birth.getMonth(),
-        birth.getDate()
-      );
+      // aniversário deste ano (29/02 em ano não bissexto → 28/02)
+      let next = civilDateFromParts(todayParts.year, birth.month, birth.day);
 
       // se já passou → próximo ano
-      if (next < today) {
-        next = new Date(
-          today.getFullYear() + 1,
-          birth.getMonth(),
-          birth.getDate()
-        );
+      if (compareCivilDates(next, today) < 0) {
+        next = civilDateFromParts(todayParts.year + 1, birth.month, birth.day);
       }
 
-      const ageTurning = next.getFullYear() - birth.getFullYear();
-
-      return {
-        id: s.id,
-        name: s.name,
-        birthDate: birth,
-        nextBirthday: next,
-        ageTurning,
-      };
+      const nextParts = parseCivilDate(next)!;
+      return [
+        {
+          id: s.id,
+          name: s.name,
+          birthDate: s.birthDate,
+          nextBirthday: next,
+          ageTurning: nextParts.year - birth.year,
+        },
+      ];
     })
-    .sort((a, b) => a.nextBirthday.getTime() - b.nextBirthday.getTime());
+    .sort((a, b) => compareCivilDates(a.nextBirthday, b.nextBirthday));
 }
 
 function filterUpcomingBirthdays(bdays: BirthdayInfo[]): BirthdayInfo[] {
-  const today = new Date();
-  const currentMonth = today.getMonth();
+  const currentMonth = parseCivilDate(todayCivil())!.month;
 
-  return bdays.filter((b) => b.nextBirthday.getMonth() === currentMonth);
+  return bdays.filter(
+    (b) => parseCivilDate(b.nextBirthday)?.month === currentMonth
+  );
 }
 
 export function StudentsProvider({ children }: { children: ReactNode }) {

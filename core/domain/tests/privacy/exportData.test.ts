@@ -14,7 +14,7 @@ const student: StudentProps = {
   userId: "dono-1",
   classId: "turma-1",
   name: "João da Silva",
-  birthDate: new Date("2015-06-10"),
+  birthDate: "2015-06-10",
   grade: GRADES[2],
   schoolName: "Escola Alegria",
   guardianName: "Maria Silva",
@@ -27,9 +27,9 @@ const student: StudentProps = {
     policyVersion: PRIVACY_POLICY_VERSION,
   },
   healthProfile: { allergies: ["Amendoim"], medications: [] },
-  monthlyPayment: 800,
+  monthlyPaymentCents: 80000,
   paymentDay: 10,
-  supportStartDate: new Date("2024-01-01"),
+  supportStartDate: "2024-01-01",
   createdAt: new Date("2026-01-05"),
   updatedAt: new Date("2026-01-05"),
 };
@@ -55,10 +55,11 @@ describe("exportData (LGPD — portabilidade)", () => {
           month: 12,
           year: 2026,
           dueDay: 10,
-          expectedValue: 800,
+    dueDate: "2026-03-10",
+          expectedValueCents: 80000,
           status: "paid",
-          paidValue: 800,
-          paidAt: new Date("2026-12-09"),
+          paidValueCents: 80000,
+          paidAtDate: "2026-12-09",
           createdAt: new Date("2026-12-01"),
         },
       ],
@@ -72,8 +73,8 @@ describe("exportData (LGPD — portabilidade)", () => {
     expect(data.aluno.guardianDataConsent?.granted).toBe(true);
     expect(data.anotacoes).toHaveLength(1);
     expect(data.mensalidades[0].status).toBe("paid");
-    // Datas viram strings ISO no JSON final.
-    expect(data.aluno.birthDate).toBe("2015-06-10T00:00:00.000Z");
+    // Datas civis já são strings; instantes viram ISO no JSON final.
+    expect(data.aluno.birthDate).toBe("2015-06-10");
     expect(() => JSON.stringify(data)).not.toThrow();
   });
 
@@ -104,8 +105,8 @@ describe("exportData (LGPD — portabilidade)", () => {
           userId: "dono-1",
           type: "income",
           status: "paid",
-          value: 800,
-          date: new Date("2026-12-09"),
+          valueCents: 80000,
+          date: "2026-12-09",
           description: "Mensalidade João",
           createdAt: new Date("2026-12-09"),
           updatedAt: new Date("2026-12-09"),
@@ -119,7 +120,7 @@ describe("exportData (LGPD — portabilidade)", () => {
     expect(data.perfil.email).toBe("prof@exemplo.com");
     expect(data.alunos).toHaveLength(1);
     expect(data.turmas[0].name).toBe("Turma da Manhã");
-    expect(data.transacoes[0].value).toBe(800);
+    expect(data.transacoes[0].valueCents).toBe(80000);
     expect(data.anotacoes).toEqual([]);
     expect(data.mensalidades).toEqual([]);
   });

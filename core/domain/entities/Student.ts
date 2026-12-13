@@ -11,6 +11,18 @@ import {
   PRIVACY_POLICY_VERSION,
   type DataConsentStatus,
 } from "../../application/privacy/privacyPolicy";
+import {
+  centsToReais,
+  isValidCents,
+  normalizeMoneyToCents,
+} from "../../application/money/money";
+import {
+  compareCivilDates,
+  isCivilDate,
+  toCivilDate,
+  todayCivil,
+} from "../../application/dates/civilDate";
+import { PaymentHistory } from "../../types/entities";
 
 export class Student {
   private constructor(private readonly props: StudentProps) {}
@@ -20,7 +32,7 @@ export class Student {
       const now = new Date();
 
       const validatedProps: StudentProps = {
-        ...props,
+        ...Student.normalizeMoneyAndDates(props),
         guardianEmail: Student.normalizeGuardianEmail(props.guardianEmail),
         createdAt: props.createdAt ?? now,
         updatedAt: props.updatedAt ?? now,
@@ -55,9 +67,19 @@ export class Student {
 
   public update(updates: UpdateStudentDTO): Result<Student> {
     try {
-      const updatedProps: StudentProps = {
+      const updatedProps: StudentProps = Student.normalizeMoneyAndDates({
         ...this.props,
         ...updates,
+        // Centavos são a fonte da verdade: o campo novo vence; o
+        // legado só é usado quando é ele que está sendo atualizado.
+        monthlyPaymentCents:
+          updates.monthlyPaymentCents !== undefined
+            ? updates.monthlyPaymentCents
+            : updates.monthlyPayment !== undefined
+              ? (normalizeMoneyToCents(undefined, updates.monthlyPayment) ??
+                Number.NaN)
+              : this.props.monthlyPaymentCents,
+        monthlyPayment: undefined,
         guardianEmail: Student.normalizeGuardianEmail(
           updates.guardianEmail !== undefined
             ? updates.guardianEmail
@@ -67,7 +89,7 @@ export class Student {
         id: this.props.id,
         userId: this.props.userId,
         updatedAt: new Date(),
-      };
+      });
 
       // LGPD: revogar o consentimento de tratamento apaga os dados
       // sensíveis de saúde na mesma atualização (o cadastro básico e
@@ -131,10 +153,58 @@ export class Student {
     }
   }
 
+  /**
+   * Normaliza dinheiro e datas de um documento/DTO (novo ou legado):
+   * mensalidade em centavos inteiros como fonte da verdade (com o
+   * campo legado em reais sincronizado para a escrita dupla da
+   * transição) e datas de nascimento/início como datas civis.
+   */
+  public static normalizeMoneyAndDates(props: StudentProps): StudentProps {
+    const monthlyPaymentCents =
+      normalizeMoneyToCents(props.monthlyPaymentCents, props.monthlyPayment) ??
+      Number.NaN;
+
+    const birthDate = toCivilDate(props.birthDate) ?? props.birthDate;
+    const supportStartDate =
+      toCivilDate(props.supportStartDate) ?? props.supportStartDate;
+
+    const paymentHistory = props.paymentHistory?.map(
+      (entry): PaymentHistory => {
+        const valueCents =
+          normalizeMoneyToCents(entry.valueCents, entry.value) ?? Number.NaN;
+        return {
+          ...entry,
+          date: toCivilDate(entry.date) ?? entry.date,
+          valueCents,
+          value: isValidCents(valueCents)
+            ? centsToReais(valueCents)
+            : entry.value,
+        };
+      }
+    );
+
+    const normalized: StudentProps = {
+      ...props,
+      birthDate,
+      supportStartDate,
+      monthlyPaymentCents,
+      monthlyPayment: isValidCents(monthlyPaymentCents)
+        ? centsToReais(monthlyPaymentCents)
+        : props.monthlyPayment,
+      paymentHistory,
+    };
+
+    // Sem chaves `undefined`: o Firestore (Admin SDK) rejeita a escrita.
+    for (const key of Object.keys(normalized) as Array<keyof StudentProps>) {
+      if (normalized[key] === undefined) delete normalized[key];
+    }
+    return normalized;
+  }
+
   private validate(): Result<void> {
     try {
       this.validateName(this.props.name);
-      this.validateMonthlyPayment(this.props.monthlyPayment);
+      this.validateMonthlyPayment(this.props.monthlyPaymentCents);
       // this.validateAge(this.props.age);
       this.validatePaymentDay(this.props.paymentDay);
       this.validateGrade(this.props.grade);
@@ -181,8 +251,8 @@ export class Student {
     }
   }
 
-  private validateMonthlyPayment(value: number): void {
-    if (value <= 0)
+  private validateMonthlyPayment(valueCents: number): void {
+    if (!isValidCents(valueCents) || valueCents <= 0)
       throw new StudentError(
         "monthlyPayment",
         "A mensalidade deve ser maior que zero."
@@ -227,35 +297,36 @@ export class Student {
 
   private validateDates(): void {
     const { supportStartDate, birthDate } = this.props;
-    const today = new Date();
+    const today = todayCivil();
 
-    if (supportStartDate) {
-      const start = new Date(supportStartDate);
-      if (start > today)
-        throw new StudentError(
-          "dates",
-          "A data de início do suporte não pode ser futura."
-        );
-      if (start < new Date("2000-01-01"))
-        throw new StudentError(
-          "dates",
-          "A data de início do suporte não pode ser anterior a 2000."
-        );
-    }
+    if (!isCivilDate(supportStartDate))
+      throw new StudentError(
+        "supportStartDate",
+        "A data de início do suporte é inválida."
+      );
+    if (compareCivilDates(supportStartDate, today) > 0)
+      throw new StudentError(
+        "dates",
+        "A data de início do suporte não pode ser futura."
+      );
+    if (compareCivilDates(supportStartDate, "2000-01-01") < 0)
+      throw new StudentError(
+        "dates",
+        "A data de início do suporte não pode ser anterior a 2000."
+      );
 
-    if (birthDate) {
-      const birth = new Date(birthDate);
-      if (birth > today)
-        throw new StudentError(
-          "dates",
-          "A data de nascimento não pode ser futura."
-        );
-      if (birth < new Date("1900-01-01"))
-        throw new StudentError(
-          "dates",
-          "A data de nascimento não pode ser anterior a 1900."
-        );
-    }
+    if (!isCivilDate(birthDate))
+      throw new StudentError("birthDate", "A data de nascimento é inválida.");
+    if (compareCivilDates(birthDate, today) > 0)
+      throw new StudentError(
+        "dates",
+        "A data de nascimento não pode ser futura."
+      );
+    if (compareCivilDates(birthDate, "1900-01-01") < 0)
+      throw new StudentError(
+        "dates",
+        "A data de nascimento não pode ser anterior a 1900."
+      );
   }
 
   private validateHealthProfile(): void {
@@ -569,8 +640,12 @@ export class Student {
   get supportStartDate() {
     return this.props.supportStartDate;
   }
+  get monthlyPaymentCents() {
+    return this.props.monthlyPaymentCents;
+  }
+  /** @deprecated Mensalidade em reais decimais derivada dos centavos (transição). */
   get monthlyPayment() {
-    return this.props.monthlyPayment;
+    return centsToReais(this.props.monthlyPaymentCents);
   }
   get paymentDay() {
     return this.props.paymentDay;

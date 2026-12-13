@@ -8,13 +8,13 @@ function makeStudent(id: string) {
     userId: "user-1",
     classId: "class-1",
     name: "Aluno Teste",
-    birthDate: new Date("2015-01-01"),
+    birthDate: "2015-01-01",
     grade: GRADES[0],
     schoolName: "Escola",
     guardianName: "Responsável",
     phone: "11999999999",
-    supportStartDate: new Date("2024-01-01"),
-    monthlyPayment: 200,
+    supportStartDate: "2024-01-01",
+    monthlyPaymentCents: 20000,
     paymentDay: 10,
   });
   if (!result.isSuccess) throw result.error;
@@ -57,7 +57,8 @@ describe("EnsureMonthlyPaymentRecordsUseCase", () => {
       month: 3,
       year: 2026,
       dueDay: 10,
-      expectedValue: 200,
+    dueDate: "2026-03-10",
+      expectedValueCents: 20000,
       status: "pending",
       createdAt: new Date(),
     }).value!;

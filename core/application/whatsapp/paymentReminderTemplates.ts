@@ -1,6 +1,8 @@
 import { MonthlyPayment, Student } from "../../domain/entities";
 import { ReminderType } from "../../types/entities";
 import { WhatsAppMessage } from "../providers/WhatsAppProvider";
+import { formatCents } from "../money/money";
+import { formatCivilDateBR } from "../dates/civilDate";
 
 /**
  * Templates de utilidade dos lembretes de mensalidade (Meta WhatsApp
@@ -37,18 +39,11 @@ export const DEFAULT_REMINDER_TEMPLATE_NAMES: ReminderTemplateNames = {
   overdue: "lembrete_atraso",
 };
 
-function currency(value: number): string {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value);
-}
-
 function formatDueDate(payment: MonthlyPayment): string {
-  return new Date(payment.year, payment.month - 1, payment.dueDay).toLocaleDateString(
-    "pt-BR",
-    { day: "2-digit", month: "long" }
-  );
+  return formatCivilDateBR(payment.dueDate, {
+    day: "2-digit",
+    month: "long",
+  });
 }
 
 function reminderParameters(
@@ -62,21 +57,21 @@ function reminderParameters(
       return [
         student.guardianName,
         student.name,
-        currency(payment.expectedValue),
+        formatCents(payment.expectedValueCents),
         formatDueDate(payment),
       ];
     case "dueToday":
       return [
         student.guardianName,
         student.name,
-        currency(payment.expectedValue),
+        formatCents(payment.expectedValueCents),
       ];
     case "overdue":
       return [
         student.guardianName,
         student.name,
         String(payment.daysLate(now)),
-        currency(payment.amountDue(now)),
+        formatCents(payment.amountDueCents(now)),
       ];
   }
 }

@@ -8,6 +8,8 @@ import { useNotes } from "@/app/contexts/NotesContext";
 import { ArrowLeft, Printer } from "lucide-react";
 import { ListSkeleton } from "@/app/components/feedback/Skeleton";
 import ErrorState from "@/app/components/feedback/ErrorState";
+import { formatCents } from "@/core/application/money/money";
+import { formatCivilDateBR, parseCivilDate, todayCivil } from "@/core/application/dates/civilDate";
 
 export default function RelatorioPage() {
   const { id } = useParams<{ id: string }>();
@@ -69,31 +71,28 @@ export default function RelatorioPage() {
     );
   }
 
-  const formatCurrency = (value: number) =>
-    new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(value);
+  const formatCurrency = (cents: number) => formatCents(cents);
 
-  const formatDate = (date: Date | string) =>
-    new Date(date).toLocaleDateString("pt-BR");
+  const formatDate = (date: string) => formatCivilDateBR(date);
 
   const idade = (() => {
-    const birth = new Date(student.birthDate);
-    const today = new Date();
-    let age = today.getFullYear() - birth.getFullYear();
-    const m = today.getMonth() - birth.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+    const birth = parseCivilDate(student.birthDate);
+    const today = parseCivilDate(todayCivil());
+    if (!birth || !today) return 0;
+    let age = today.year - birth.year;
+    if (
+      today.month < birth.month ||
+      (today.month === birth.month && today.day < birth.day)
+    )
+      age--;
     return age;
   })();
 
   const mesesAtendimento = (() => {
-    const start = new Date(student.supportStartDate);
-    const now = new Date();
-    return (
-      (now.getFullYear() - start.getFullYear()) * 12 +
-      (now.getMonth() - start.getMonth())
-    );
+    const start = parseCivilDate(student.supportStartDate);
+    const today = parseCivilDate(todayCivil());
+    if (!start || !today) return 0;
+    return (today.year - start.year) * 12 + (today.month - start.month);
   })();
 
   return (
@@ -164,7 +163,7 @@ export default function RelatorioPage() {
               />
               <DataRow
                 label="Mensalidade"
-                value={formatCurrency(student.monthlyPayment)}
+                value={formatCurrency(student.monthlyPaymentCents)}
               />
               <DataRow
                 label="Dia de pagamento"

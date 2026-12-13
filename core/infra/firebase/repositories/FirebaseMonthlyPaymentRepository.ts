@@ -37,7 +37,13 @@ export class FirebaseMonthlyPaymentRepository
 
   async update(id: string, input: UpdatePaymentInput): Promise<void> {
     const ref = doc(db, this.col, id);
-    await updateDoc(ref, stripUndefined({ ...input, updatedAt: new Date() }));
+    await updateDoc(
+      ref,
+      stripUndefined({
+        ...MonthlyPayment.normalizeUpdate(input),
+        updatedAt: new Date(),
+      })
+    );
   }
 
   /** Todos os pagamentos de um usuário em determinado mês/ano */

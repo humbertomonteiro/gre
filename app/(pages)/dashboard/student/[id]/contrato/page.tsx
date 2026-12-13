@@ -6,6 +6,8 @@ import { useClasse } from "@/app/contexts/ClassesContext";
 import { ArrowLeft, Printer } from "lucide-react";
 import { ListSkeleton } from "@/app/components/feedback/Skeleton";
 import ErrorState from "@/app/components/feedback/ErrorState";
+import { formatCents } from "@/core/application/money/money";
+import { formatCivilDateBR } from "@/core/application/dates/civilDate";
 
 export default function ContratoPage() {
   const { id } = useParams<{ id: string }>();
@@ -62,14 +64,9 @@ export default function ContratoPage() {
     );
   }
 
-  const formatCurrency = (value: number) =>
-    new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(value);
+  const formatCurrency = (cents: number) => formatCents(cents);
 
-  const formatDate = (date: Date | string) =>
-    new Date(date).toLocaleDateString("pt-BR");
+  const formatDate = (date: string) => formatCivilDateBR(date);
 
   return (
     <>
@@ -148,7 +145,7 @@ export default function ContratoPage() {
             <p className="text-slate-700 leading-relaxed">
               Pelo serviço ora contratado, o(a) CONTRATANTE pagará ao(à)
               CONTRATADO(A) o valor mensal de{" "}
-              <strong>{formatCurrency(student.monthlyPayment)}</strong>, a ser
+              <strong>{formatCurrency(student.monthlyPaymentCents)}</strong>, a ser
               quitado todo dia <strong>{student.paymentDay}</strong> de cada mês,
               por meio a ser acordado entre as partes.
             </p>

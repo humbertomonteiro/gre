@@ -10,10 +10,10 @@ describe("Transaction entity", () => {
   const validProps: TransactionProps = {
     id: "txn-1",
     userId: "user-1",
-    value: 100,
+    valueCents: 10000,
     type: "income",
     status: "pending",
-    date: new Date(),
+    date: "2026-03-15",
     description: "Mensalidade",
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -23,11 +23,11 @@ describe("Transaction entity", () => {
     const result = Transaction.create(validProps);
     expect(result.isSuccess).toBe(true);
     expect(result.value).toBeInstanceOf(Transaction);
-    expect(result.value?.value).toBe(validProps.value);
+    expect(result.value?.valueCents).toBe(validProps.valueCents);
   });
 
   it("should fail if value is less than or equal to 0", () => {
-    const result = Transaction.create({ ...validProps, value: 0 });
+    const result = Transaction.create({ ...validProps, valueCents: 0 });
     expect(result.isSuccess).toBe(false);
     expect(result.error).toBeInstanceOf(TransactionError);
     expect(result.error?.message).toBe("O valor deve ser maior que zero");
@@ -63,17 +63,17 @@ describe("Transaction entity", () => {
   it("should update a transaction successfully", () => {
     const transaction = Transaction.create(validProps).value!;
     const updateResult = transaction.update({
-      value: 200,
+      valueCents: 20000,
       description: "Ajuste",
     });
     expect(updateResult.isSuccess).toBe(true);
-    expect(updateResult.value?.value).toBe(200);
+    expect(updateResult.value?.valueCents).toBe(20000);
     expect(updateResult.value?.description).toBe("Ajuste");
   });
 
   it("should fail update if value is invalid", () => {
     const transaction = Transaction.create(validProps).value!;
-    const updateResult = transaction.update({ value: -50 });
+    const updateResult = transaction.update({ valueCents: -5000 });
     expect(updateResult.isSuccess).toBe(false);
     expect(updateResult.error).toBeInstanceOf(TransactionError);
     expect(updateResult.error?.message).toBe("O valor deve ser maior que zero");
@@ -94,7 +94,7 @@ describe("Transaction entity", () => {
   it("toDTO should return a clone of the transaction props", () => {
     const transaction = Transaction.create(validProps).value!;
     const dto = transaction.toDTO();
-    expect(dto).toEqual(validProps);
+    expect(dto).toEqual({ ...validProps, value: 100 });
     expect(dto).not.toBe(transaction); // garante clone, não referência
   });
 });

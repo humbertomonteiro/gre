@@ -55,6 +55,12 @@ import {
   validateStudentEditForm,
 } from "@/app/lib/fieldErrors";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
+import {
+  formatCents,
+  formatCentsInput,
+  parseMoneyInput,
+} from "@/core/application/money/money";
+import { formatCivilDateBR } from "@/core/application/dates/civilDate";
 
 type Tab = "dados" | "anotacoes" | "pagamentos";
 
@@ -106,6 +112,9 @@ export default function StudentDetailsCard({
   const [editedStudent, setEditedStudent] = useState<StudentProps>(
     student.toDTO()
   );
+  const [monthlyPaymentText, setMonthlyPaymentText] = useState(
+    formatCentsInput(student.monthlyPaymentCents)
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const editFormRef = useRef<HTMLFormElement>(null);
@@ -135,6 +144,7 @@ export default function StudentDetailsCard({
     setPrevStudent(student);
     setPrevMode(mode);
     setEditedStudent(student.toDTO());
+    setMonthlyPaymentText(formatCentsInput(student.monthlyPaymentCents));
     setIsEditing(mode === "edit");
     setActiveTab("dados");
     setFieldErrors({});
@@ -177,7 +187,7 @@ export default function StudentDetailsCard({
       schoolName: editedStudent.schoolName,
       grade: editedStudent.grade,
       classId: editedStudent.classId ?? "",
-      monthlyPayment: editedStudent.monthlyPayment,
+      monthlyPayment: monthlyPaymentText,
       paymentDay: editedStudent.paymentDay,
     });
     setFieldErrors(errors);
@@ -190,14 +200,17 @@ export default function StudentDetailsCard({
       return;
     }
 
+    const monthlyPaymentCents = parseMoneyInput(monthlyPaymentText);
+    if (monthlyPaymentCents === null) return; // validateStudentEditForm já apontou
+
     setIsLoading(true);
 
     try {
       const updateStudentUsecase = makeUpdateStudentUseCase();
-      const resultUpdate = await updateStudentUsecase.execute(
-        student.id,
-        editedStudent
-      );
+      const resultUpdate = await updateStudentUsecase.execute(student.id, {
+        ...editedStudent,
+        monthlyPaymentCents,
+      });
 
       if (!resultUpdate.isSuccess || !resultUpdate.value) {
         const fieldError = studentFieldError(resultUpdate.error);
@@ -364,14 +377,9 @@ export default function StudentDetailsCard({
     }
   };
 
-  const formatCurrency = (value: number) =>
-    new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(value);
+  const formatCurrency = (cents: number) => formatCents(cents);
 
-  const formatDate = (date: Date | string) =>
-    new Date(date).toLocaleDateString("pt-BR");
+  const formatDate = (date: string) => formatCivilDateBR(date);
 
   return (
     <Modal
@@ -762,15 +770,11 @@ export default function StudentDetailsCard({
                 error={fieldErrors.monthlyPayment}
               >
                 <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={editedStudent.monthlyPayment}
+                  type="text"
+                  inputMode="decimal"
+                  value={monthlyPaymentText}
                   onChange={(e) => {
-                    setEditedStudent({
-                      ...editedStudent,
-                      monthlyPayment: Number(e.target.value),
-                    });
+                    setMonthlyPaymentText(e.target.value);
                     clearFieldError("monthlyPayment");
                   }}
                   className={inputClassName(
@@ -888,7 +892,7 @@ export default function StudentDetailsCard({
               <InfoRow
                 icon={Calendar}
                 label="Mensalidade"
-                value={formatCurrency(student.monthlyPayment)}
+                value={formatCurrency(student.monthlyPaymentCents)}
               />
               <InfoRow
                 icon={Calendar}
@@ -1139,13 +1143,13 @@ export default function StudentDetailsCard({
                         {MONTHS_SHORT[payment.month - 1]}/{payment.year}
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Esperado: {formatCurrency(payment.expectedValue)}
-                        {payment.paidValue !== undefined &&
-                          ` · Pago: ${formatCurrency(payment.paidValue)}`}
+                        Esperado: {formatCurrency(payment.expectedValueCents)}
+                        {payment.paidValueCents !== undefined &&
+                          ` · Pago: ${formatCurrency(payment.paidValueCents)}`}
                       </p>
-                      {payment.paidAt && (
+                      {payment.paidAtDate && (
                         <p className="text-xs text-slate-500 mt-0.5">
-                          Pago em {formatDate(payment.paidAt)}
+                          Pago em {formatDate(payment.paidAtDate)}
                         </p>
                       )}
                       {payment.notes && (

@@ -15,7 +15,7 @@ function makeStudent(id: string, overrides: Record<string, unknown> = {}) {
     userId: "user-1",
     classId: "class-1",
     name: "Aluno Teste",
-    birthDate: new Date("2015-01-01"),
+    birthDate: "2015-01-01",
     grade: GRADES[0],
     schoolName: "Escola",
     guardianName: "Responsável",
@@ -25,8 +25,8 @@ function makeStudent(id: string, overrides: Record<string, unknown> = {}) {
       at: "2026-03-01T12:00:00.000Z",
       source: "cadastro",
     },
-    supportStartDate: new Date("2024-01-01"),
-    monthlyPayment: 200,
+    supportStartDate: "2024-01-01",
+    monthlyPaymentCents: 20000,
     paymentDay: 10,
     ...overrides,
   });
@@ -42,9 +42,10 @@ function makeOverduePayment(overrides: Record<string, unknown> = {}) {
     month: 3,
     year: 2026,
     dueDay: 10,
-    expectedValue: 200,
+    dueDate: "2026-03-10",
+    expectedValueCents: 20000,
     status: "overdue",
-    overdueSince: new Date(2026, 2, 10),
+    overdueSinceDate: "2026-03-10",
     createdAt: new Date(),
     ...overrides,
   });
@@ -98,7 +99,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("envia o lembrete de atraso e registra o envio", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();
     const student = makeStudent("s1");
     mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
@@ -123,7 +124,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("não reenvia o lembrete de atraso no mesmo dia (idempotência)", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment({
       reminders: { lastOverdueReminderDate: "2026-03-15" },
     });
@@ -139,7 +140,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("não envia (e registra o motivo) quando não há aluno correspondente", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();
 
     const useCase = new SendPaymentRemindersUseCase(mockRepo, okResolver);
@@ -160,7 +161,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("não envia sem consentimento do responsável (LGPD) e não marca como enviado", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();
     const student = makeStudent("s1", { guardianWhatsappConsent: null });
 
@@ -182,7 +183,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("não envia com consentimento revogado (granted: false)", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();
     const student = makeStudent("s1", {
       guardianWhatsappConsent: { granted: false },
@@ -197,7 +198,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("não envia com telefone inválido e registra o motivo", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();
     const student = makeStudent("s1", { phone: "12345678901" });
 
@@ -218,7 +219,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("não envia quando o canal do dono está desativado", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();
     const student = makeStudent("s1");
     const disabledResolver: WhatsAppChannelResolver = {
@@ -245,7 +246,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("resolve o canal pelo dono da mensalidade (userId)", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();
     const student = makeStudent("s1");
     mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
@@ -257,7 +258,7 @@ describe("SendPaymentRemindersUseCase", () => {
   });
 
   it("falha do provedor não marca como enviado e registra o motivo", async () => {
-    const now = new Date(2026, 2, 15);
+    const now = new Date(Date.UTC(2026, 2, 15, 12));
     const payment = makeOverduePayment();
     const student = makeStudent("s1");
     mockWhatsApp.sendMessage.mockResolvedValue({
@@ -275,7 +276,7 @@ describe("SendPaymentRemindersUseCase", () => {
 
   describe("canal e-mail", () => {
     it("envia por e-mail com consentimento e registra por canal", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment();
       const student = makeStudent("s1", WITH_EMAIL_CONSENT);
       mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
@@ -310,7 +311,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
 
     it("sem consentimento: não envia e-mail, registra o motivo e não marca envio", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment();
       const student = makeStudent("s1", {
         guardianEmail: "responsavel@exemplo.com",
@@ -343,7 +344,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
 
     it("sem e-mail cadastrado: registra o motivo e não envia", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment();
       const student = makeStudent("s1");
       mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
@@ -369,7 +370,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
 
     it("sem consentimento de WhatsApp não impede o e-mail", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment();
       const student = makeStudent("s1", {
         ...WITH_EMAIL_CONSENT,
@@ -404,7 +405,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
 
     it("sem nenhum consentimento: nenhum canal envia e os dois motivos são registrados", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment();
       const student = makeStudent("s1", {
         guardianWhatsappConsent: null,
@@ -444,7 +445,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
 
     it("aluno não encontrado registra o motivo nos dois canais", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment();
 
       const useCase = new SendPaymentRemindersUseCase(
@@ -472,7 +473,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
 
     it("falha no WhatsApp não impede o e-mail (e vice-versa)", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment();
       const student = makeStudent("s1", WITH_EMAIL_CONSENT);
       mockWhatsApp.sendMessage.mockResolvedValue({
@@ -501,7 +502,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
 
     it("falha no e-mail não marca o canal e não afeta o WhatsApp", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment();
       const student = makeStudent("s1", WITH_EMAIL_CONSENT);
       mockWhatsApp.sendMessage.mockResolvedValue({ success: true });
@@ -529,7 +530,7 @@ describe("SendPaymentRemindersUseCase", () => {
     });
 
     it("não reenvia e-mail no mesmo dia, mas o WhatsApp pendente ainda sai", async () => {
-      const now = new Date(2026, 2, 15);
+      const now = new Date(Date.UTC(2026, 2, 15, 12));
       const payment = makeOverduePayment({
         reminders: { email: { lastOverdueReminderDate: "2026-03-15" } },
       });

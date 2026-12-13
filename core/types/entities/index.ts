@@ -8,6 +8,7 @@ import {
   GRADES,
   Grade,
   GuardianEmailConsent,
+  PaymentHistory,
 } from "./studentTypes";
 import {
   TransactionProps,
@@ -37,6 +38,7 @@ export type {
   GuardianDataConsent,
   Grade,
   GuardianEmailConsent,
+  PaymentHistory,
   TransactionProps,
   UpdateTransactionProps,
   ClassProps,

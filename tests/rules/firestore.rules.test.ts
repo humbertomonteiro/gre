@@ -259,6 +259,135 @@ describe("whatsappSettings/{uid}", () => {
   });
 });
 
+describe("centavos inteiros e datas civis", () => {
+  it("aluno com monthlyPaymentCents válido e datas civis é aceito", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-1"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        monthlyPayment: 200,
+        birthDate: "2015-06-10",
+        supportStartDate: "2024-01-01",
+      })
+    );
+  });
+
+  it("aluno legado (decimal + timestamp) continua aceito na transição", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-legado"), {
+        userId: OWNER,
+        monthlyPayment: 199.9,
+        birthDate: new Date("2015-06-10T00:00:00Z"),
+        supportStartDate: new Date("2024-01-01T00:00:00Z"),
+      })
+    );
+  });
+
+  it("monthlyPaymentCents fracionário, zero ou negativo é negado", async () => {
+    const db = ownerDb();
+    for (const bad of [200.5, 0, -100, "20000"]) {
+      await assertFails(
+        setDoc(doc(db, "students", `aluno-${String(bad)}`), {
+          userId: OWNER,
+          monthlyPaymentCents: bad,
+        })
+      );
+    }
+  });
+
+  it("birthDate em formato inválido é negado", async () => {
+    const db = ownerDb();
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-data"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        birthDate: "10/06/2015",
+      })
+    );
+  });
+
+  it("mensalidade com centavos e dueDate civil é aceita", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "monthlyPayments", "mp-1"), {
+        userId: OWNER,
+        expectedValueCents: 20000,
+        paidValueCents: 0,
+        dueDate: "2026-03-10",
+        paidAtDate: "2026-03-12",
+        overdueSinceDate: "2026-03-10",
+      })
+    );
+  });
+
+  it("mensalidade com expectedValueCents inválido ou dueDate inválida é negada", async () => {
+    const db = ownerDb();
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "mp-2"), {
+        userId: OWNER,
+        expectedValueCents: 0,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "mp-3"), {
+        userId: OWNER,
+        expectedValueCents: 20000,
+        paidValueCents: -1,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "mp-4"), {
+        userId: OWNER,
+        expectedValueCents: 20000,
+        dueDate: "10/03/2026",
+      })
+    );
+  });
+
+  it("transação com valueCents válido e data civil é aceita; inválida é negada", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "repositories", "tx-1"), {
+        userId: OWNER,
+        valueCents: 12345,
+        value: 123.45,
+        date: "2026-03-15",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "repositories", "tx-2"), {
+        userId: OWNER,
+        valueCents: 12.5,
+        date: "2026-03-15",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "repositories", "tx-3"), {
+        userId: OWNER,
+        valueCents: 12345,
+        date: 20260315,
+      })
+    );
+  });
+
+  it("atualizar documento legado sem tocar nos campos novos continua permitido", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "students", "aluno-antigo"), {
+        userId: OWNER,
+        name: "Aluno Antigo",
+        monthlyPayment: 200,
+        birthDate: new Date("2015-06-10T00:00:00Z"),
+      });
+    });
+    const db = ownerDb();
+    await assertSucceeds(
+      updateDoc(doc(db, "students", "aluno-antigo"), { name: "Aluno Renomeado" })
+    );
+  });
+});
+
 describe("coleções desconhecidas", () => {
   it("são negadas por padrão", async () => {
     const db = ownerDb();

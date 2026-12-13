@@ -22,10 +22,10 @@ describe("UpdateTransactionUseCase", () => {
     const transactionResult = Transaction.create({
       id: "tx-1",
       userId: "user-1",
-      value: 100,
+      valueCents: 10000,
       type: "income",
       status: "pending",
-      date: new Date(),
+      date: "2026-03-15",
       description: "Mensalidade",
     });
 
@@ -36,20 +36,20 @@ describe("UpdateTransactionUseCase", () => {
     mockTransactionRepository.findById.mockResolvedValue(transaction);
     mockTransactionRepository.update.mockResolvedValue(undefined);
 
-    const result = await useCase.execute("tx-1", { value: 150 });
+    const result = await useCase.execute("tx-1", { valueCents: 15000 });
 
     expect(result.isSuccess).toBe(true);
     expect(result.value?.value).toBe(150);
     expect(mockTransactionRepository.update).toHaveBeenCalledWith(
       "tx-1",
-      expect.objectContaining({ id: "tx-1", value: 150 })
+      expect.objectContaining({ id: "tx-1", valueCents: 15000 })
     );
   });
 
   it("deve retornar erro se a transação não for encontrada", async () => {
     mockTransactionRepository.findById.mockResolvedValue(null);
 
-    const result = await useCase.execute("invalid-id", { value: 200 });
+    const result = await useCase.execute("invalid-id", { valueCents: 20000 });
 
     expect(result.isSuccess).toBe(false);
     expect(result.error).toBeInstanceOf(AppError);
@@ -60,7 +60,7 @@ describe("UpdateTransactionUseCase", () => {
   it("deve retornar erro se a validação falhar ao atualizar", async () => {
     mockTransactionRepository.findById.mockResolvedValue(transaction);
 
-    const result = await useCase.execute("tx-1", { value: 0 });
+    const result = await useCase.execute("tx-1", { valueCents: 0 });
 
     expect(result.isSuccess).toBe(false);
     expect(result.error).toBeInstanceOf(AppError);
@@ -74,7 +74,7 @@ describe("UpdateTransactionUseCase", () => {
       new Error("Erro no banco de dados")
     );
 
-    const result = await useCase.execute("tx-1", { value: 200 });
+    const result = await useCase.execute("tx-1", { valueCents: 20000 });
 
     expect(result.isSuccess).toBe(false);
     expect(result.error).toBeInstanceOf(AppError);

@@ -5,6 +5,7 @@ import { useStudent } from "@/app/contexts/StudentsContext";
 import { CardGridSkeleton } from "@/app/components/feedback/Skeleton";
 import ErrorState from "@/app/components/feedback/ErrorState";
 import EmptyState from "@/app/components/feedback/EmptyState";
+import { parseCivilDate } from "@/core/application/dates/civilDate";
 // Nome dos meses em PT-BR
 const MONTHS = [
   "Janeiro",
@@ -27,13 +28,17 @@ export default function BirthdaysCalendar() {
   const birthdaysByMonth = MONTHS.map((month, monthIndex) => {
     // filtra alunos cujo aniversário é neste mês
     const birthdays = students
-      .filter((s) => new Date(s.birthDate).getMonth() === monthIndex)
-      .map((s) => ({
-        id: s.id,
-        name: s.name,
-        day: new Date(s.birthDate).getDate(),
-        birthDate: new Date(s.birthDate),
-      }))
+      .filter((s) => parseCivilDate(s.birthDate)?.month === monthIndex + 1)
+      .map((s) => {
+        const parts = parseCivilDate(s.birthDate)!;
+        return {
+          id: s.id,
+          name: s.name,
+          day: parts.day,
+          birthDate: s.birthDate,
+          birthYear: parts.year,
+        };
+      })
       .sort((a, b) => a.day - b.day);
 
     return { month, birthdays };
@@ -92,7 +97,7 @@ export default function BirthdaysCalendar() {
                       {b.day} / {index + 1}
                     </p>
                     <p className="text-xs text-slate-500">
-                      {b.birthDate.getFullYear()}
+                      {b.birthYear}
                     </p>
                   </div>
                 </div>

@@ -28,6 +28,16 @@ import {
   focusFirstFieldError,
   validatePaymentForm,
 } from "@/app/lib/fieldErrors";
+import {
+  formatCents,
+  formatCentsInput,
+  parseMoneyInput,
+} from "@/core/application/money/money";
+import {
+  formatCivilDateBR,
+  isCivilDate,
+  todayCivil,
+} from "@/core/application/dates/civilDate";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -36,8 +46,8 @@ const MONTHS = [
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
 ];
 
-function currency(v: number) {
-  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
+function currency(cents: number) {
+  return formatCents(cents);
 }
 
 // ─── modal de pagamento ───────────────────────────────────────────────────────
@@ -50,18 +60,17 @@ interface PaymentModalProps {
 function PaymentModal({ item, onClose }: PaymentModalProps) {
   const toast = useToast();
   const { registerPayment, updatePayment } = useMonthlyPayment();
-  const { student, payment, expectedValue, computedStatus, amountDue, daysLate } = item;
+  const { student, payment, expectedValueCents, computedStatus, amountDueCents, daysLate } = item;
 
   const isEdit = !!payment;
 
   const [paidValue, setPaidValue] = useState(
-    String(payment?.paidValue ?? (computedStatus === "overdue" ? amountDue : expectedValue))
+    formatCentsInput(
+      payment?.paidValueCents ??
+        (computedStatus === "overdue" ? amountDueCents : expectedValueCents)
+    )
   );
-  const [paidAt, setPaidAt] = useState(
-    payment?.paidAt
-      ? new Date(payment.paidAt).toISOString().split("T")[0]
-      : new Date().toISOString().split("T")[0]
-  );
+  const [paidAt, setPaidAt] = useState(payment?.paidAtDate ?? todayCivil());
   const [notes, setNotes] = useState(payment?.notes ?? "");
   const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -79,7 +88,7 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
     e.preventDefault();
     if (isLoading) return;
 
-    const val = parseFloat(paidValue.replace(",", "."));
+    const paidValueCents = parseMoneyInput(paidValue);
     const errors = validatePaymentForm({ paidValue, paidAt });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -90,15 +99,21 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
     setIsLoading(true);
     let result: { error?: string };
 
+    if (paidValueCents === null || !isCivilDate(paidAt)) {
+      // validatePaymentForm já apontou o campo; nada a enviar.
+      setIsLoading(false);
+      return;
+    }
+
     if (isEdit && payment) {
       result = await updatePayment(payment.id, {
-        paidValue: val,
-        paidAt: new Date(paidAt),
+        paidValueCents,
+        paidAtDate: paidAt,
         notes: notes || undefined,
         status: "paid",
       });
     } else {
-      result = await registerPayment(student, val, new Date(paidAt), notes || undefined);
+      result = await registerPayment(student, paidValueCents, paidAt, notes || undefined);
     }
 
     setIsLoading(false);
@@ -110,8 +125,10 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
     }
   };
 
-  const diff = parseFloat(paidValue.replace(",", ".")) - expectedValue;
-  const hasDiff = !isNaN(diff) && Math.abs(diff) > 0.01;
+  const parsedPaidCents = parseMoneyInput(paidValue);
+  const diffCents =
+    parsedPaidCents === null ? 0 : parsedPaidCents - expectedValueCents;
+  const hasDiff = parsedPaidCents !== null && diffCents !== 0;
 
   return (
     <Modal titleId="payment-modal-title" onClose={onClose}>
@@ -140,7 +157,7 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             <div className="flex-1 bg-slate-50 rounded-xl p-3">
               <p className="text-xs text-slate-500">Mensalidade</p>
               <p className="text-sm font-semibold text-slate-800 mt-0.5">
-                {currency(expectedValue)}
+                {currency(expectedValueCents)}
               </p>
             </div>
             <div className="flex-1 bg-slate-50 rounded-xl p-3">
@@ -155,7 +172,7 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2">
               <p className="text-xs font-medium text-red-700">
                 Atrasado há {daysLate} dia{daysLate === 1 ? "" : "s"} · Valor
-                atual (sem desconto de pontualidade): {currency(amountDue)}
+                atual (sem desconto de pontualidade): {currency(amountDueCents)}
               </p>
             </div>
           )}
@@ -172,9 +189,8 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
                 R$
               </span>
               <input
-                type="number"
-                step="0.01"
-                min="0"
+                type="text"
+                inputMode="decimal"
                 value={paidValue}
                 onChange={(e) => { setPaidValue(e.target.value); clearError("paidValue"); }}
                 className={inputWithIconClassName(Boolean(fieldErrors.paidValue), "text-gray-700")}
@@ -182,10 +198,10 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
               />
             </div>
             {hasDiff && (
-              <p className={`text-xs mt-1 font-medium ${diff > 0 ? "text-amber-700" : "text-green-700"}`}>
-                {diff > 0
-                  ? `+ ${currency(diff)} acima da mensalidade (juros/multa)`
-                  : `${currency(Math.abs(diff))} de desconto aplicado`}
+              <p className={`text-xs mt-1 font-medium ${diffCents > 0 ? "text-amber-700" : "text-green-700"}`}>
+                {diffCents > 0
+                  ? `+ ${currency(diffCents)} acima da mensalidade (juros/multa)`
+                  : `${currency(Math.abs(diffCents))} de desconto aplicado`}
               </p>
             )}
           </FormField>
@@ -254,7 +270,7 @@ function PaymentRow({
   onRegister: () => void;
   onEdit: () => void;
 }) {
-  const { student, payment, computedStatus, dueDate, expectedValue, daysLate, amountDue } = item;
+  const { student, payment, computedStatus, dueDate, expectedValueCents, daysLate, amountDueCents } = item;
   const cfg = STATUS_CONFIG[computedStatus];
 
   return (
@@ -276,22 +292,22 @@ function PaymentRow({
       <div className="hidden sm:block text-center w-20 shrink-0">
         <p className="text-xs text-slate-500">Vencimento</p>
         <p className="text-sm font-medium text-slate-700">
-          {dueDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}
+          {formatCivilDateBR(dueDate, { day: "2-digit", month: "short" })}
         </p>
       </div>
 
       {/* Valores */}
       <div className="hidden md:block text-right w-28 shrink-0">
         <p className="text-xs text-slate-500">Esperado</p>
-        <p className="text-sm font-medium text-slate-700">{currency(expectedValue)}</p>
-        {payment?.paidValue !== undefined && payment.paidValue !== expectedValue && (
-          <p className={`text-xs font-semibold ${payment.paidValue > expectedValue ? "text-amber-700" : "text-green-700"}`}>
-            Pago: {currency(payment.paidValue)}
+        <p className="text-sm font-medium text-slate-700">{currency(expectedValueCents)}</p>
+        {payment?.paidValueCents !== undefined && payment.paidValueCents !== expectedValueCents && (
+          <p className={`text-xs font-semibold ${payment.paidValueCents > expectedValueCents ? "text-amber-700" : "text-green-700"}`}>
+            Pago: {currency(payment.paidValueCents)}
           </p>
         )}
         {computedStatus === "overdue" && (
           <p className="text-xs font-semibold text-red-700">
-            {daysLate}d atraso · {currency(amountDue)}
+            {daysLate}d atraso · {currency(amountDueCents)}
           </p>
         )}
       </div>
@@ -374,16 +390,16 @@ export default function FinancePage() {
   };
 
   // ── stats ────────────────────────────────────────────────────────────────
-  const totalEsperado = monthView.reduce((s, v) => s + v.expectedValue, 0);
+  const totalEsperado = monthView.reduce((s, v) => s + v.expectedValueCents, 0);
   const totalRecebido = monthView
     .filter((v) => v.computedStatus === "paid")
-    .reduce((s, v) => s + (v.payment?.paidValue ?? v.expectedValue), 0);
+    .reduce((s, v) => s + (v.payment?.paidValueCents ?? v.expectedValueCents), 0);
   const totalPendente = monthView
     .filter((v) => v.computedStatus === "pending")
-    .reduce((s, v) => s + v.expectedValue, 0);
+    .reduce((s, v) => s + v.expectedValueCents, 0);
   const totalAtrasado = monthView
     .filter((v) => v.computedStatus === "overdue")
-    .reduce((s, v) => s + v.expectedValue, 0);
+    .reduce((s, v) => s + v.expectedValueCents, 0);
 
   const pctRecebido =
     totalEsperado > 0

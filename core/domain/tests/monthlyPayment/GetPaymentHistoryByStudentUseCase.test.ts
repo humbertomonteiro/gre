@@ -10,7 +10,8 @@ function makePayment(id: string, month: number, year: number) {
     month,
     year,
     dueDay: 10,
-    expectedValue: 200,
+    dueDate: "2026-03-10",
+    expectedValueCents: 20000,
     status: "pending",
     createdAt: new Date(),
   });
