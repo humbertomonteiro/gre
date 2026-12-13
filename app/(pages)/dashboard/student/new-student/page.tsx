@@ -19,6 +19,8 @@ import { useClasse } from "@/app/contexts/ClassesContext";
 import { useStudent } from "@/app/contexts/StudentsContext";
 import { makeCreateStudentUseCase } from "@/core/main/factories/student/makeCreateStudentUseCase";
 import { GRADES, Grade } from "@/core/types/entities";
+import { PRIVACY_POLICY_VERSION } from "@/core/application/privacy/privacyPolicy";
+import Link from "next/link";
 
 export default function NewStudentPage() {
   const router = useRouter();
@@ -44,6 +46,7 @@ export default function NewStudentPage() {
   });
 
   const [whatsappConsent, setWhatsappConsent] = useState(false);
+  const [dataConsent, setDataConsent] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -60,6 +63,13 @@ export default function NewStudentPage() {
 
       if (!formData.classId) {
         setError("Selecione uma turma");
+        return;
+      }
+
+      if (!dataConsent) {
+        setError(
+          "É necessário o consentimento do responsável para cadastrar o aluno."
+        );
         return;
       }
 
@@ -90,6 +100,12 @@ export default function NewStudentPage() {
               source: "cadastro",
             }
           : { granted: false },
+        guardianDataConsent: {
+          granted: true,
+          at: new Date().toISOString(),
+          source: "cadastro",
+          policyVersion: PRIVACY_POLICY_VERSION,
+        },
         monthlyPayment: Number.parseFloat(formData.monthlyPayment),
         paymentDay: Number.parseInt(formData.paymentDay),
         supportStartDate: new Date(formData.supportStartDate),
@@ -458,6 +474,36 @@ export default function NewStudentPage() {
                 />
               </div>
             </div>
+          </div>
+
+          {/* Consentimento de tratamento (LGPD) */}
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={dataConsent}
+                onChange={(e) => setDataConsent(e.target.checked)}
+                disabled={isLoading}
+                required
+                className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-400"
+              />
+              <span className="text-sm text-slate-700">
+                O responsável autorizou o tratamento dos dados do aluno,
+                incluindo informações de saúde, conforme a{" "}
+                <Link
+                  href="/privacidade"
+                  target="_blank"
+                  className="text-blue-600 hover:underline"
+                >
+                  Política de Privacidade
+                </Link>
+                . *
+                <span className="block text-xs text-slate-500 mt-0.5">
+                  Obrigatório para cadastrar o aluno (LGPD). A autorização
+                  pode ser revogada depois, na edição do aluno.
+                </span>
+              </span>
+            </label>
           </div>
 
           {/* Erro */}

@@ -134,4 +134,117 @@ describe("Student Entity", () => {
       expect(revogado.canReceiveGuardianEmail()).toBe(false);
     });
   });
+
+  describe("consentimento de tratamento (LGPD)", () => {
+    const consentimentoAtual = {
+      granted: true,
+      at: "2026-12-13T10:00:00.000Z",
+      source: "cadastro",
+      policyVersion: "2026-12-13",
+    };
+
+    it("sem consentimento registrado, o estado é pendente", () => {
+      const student = Student.create(validStudentProps).value!;
+      expect(student.dataConsentStatus()).toBe("pending");
+      expect(student.isDataConsentPending()).toBe(true);
+    });
+
+    it("com consentimento na versão atual, o estado é concedido", () => {
+      const student = Student.create({
+        ...validStudentProps,
+        guardianDataConsent: consentimentoAtual,
+      }).value!;
+      expect(student.dataConsentStatus()).toBe("granted");
+      expect(student.isDataConsentPending()).toBe(false);
+    });
+
+    it("consentimento de versão antiga da política é pendente de reconsentimento", () => {
+      const student = Student.create({
+        ...validStudentProps,
+        guardianDataConsent: {
+          ...consentimentoAtual,
+          policyVersion: "2026-01-01",
+        },
+      }).value!;
+      expect(student.dataConsentStatus()).toBe("outdated");
+      expect(student.isDataConsentPending()).toBe(true);
+    });
+
+    it("consentimento revogado não conta como pendente de coleta", () => {
+      const student = Student.create({
+        ...validStudentProps,
+        guardianDataConsent: { granted: false },
+      }).value!;
+      expect(student.dataConsentStatus()).toBe("revoked");
+      expect(student.isDataConsentPending()).toBe(false);
+    });
+
+    it("rejeita consentimento com data inválida", () => {
+      const result = Student.create({
+        ...validStudentProps,
+        guardianDataConsent: { granted: true, at: "não-é-data" },
+      });
+      expect(result.isSuccess).toBe(false);
+      expect((result.error as StudentError).field).toBe(
+        "guardianDataConsent"
+      );
+    });
+
+    it("revogar o consentimento apaga os dados de saúde e mantém o cadastro", () => {
+      const student = Student.create({
+        ...validStudentProps,
+        guardianDataConsent: consentimentoAtual,
+        healthProfile: { allergies: ["Amendoim"], medications: ["Vitamina D"] },
+        cognitiveDifficulty: "Dificuldade de leitura",
+        schoolDifficulty: ["Matemática"],
+      }).value!;
+
+      const revoked = student.revokeDataConsent("edicao");
+      expect(revoked.isSuccess).toBe(true);
+      const dto = revoked.value!.toDTO();
+      expect(dto.healthProfile).toBeNull();
+      expect(dto.cognitiveDifficulty).toBeNull();
+      expect(dto.schoolDifficulty).toBeNull();
+      expect(dto.guardianDataConsent?.granted).toBe(false);
+      expect(dto.name).toBe(validStudentProps.name);
+      expect(dto.monthlyPayment).toBe(validStudentProps.monthlyPayment);
+    });
+
+    it("não permite gravar dados de saúde sem consentimento", () => {
+      const student = Student.create({
+        ...validStudentProps,
+        cognitiveDifficulty: null,
+        healthProfile: null,
+      }).value!;
+
+      const result = student.update({
+        healthProfile: { allergies: ["Lactose"], medications: [] },
+      });
+      expect(result.isSuccess).toBe(false);
+      expect((result.error as StudentError).field).toBe(
+        "guardianDataConsent"
+      );
+    });
+
+    it("permite gravar dados de saúde com consentimento", () => {
+      const student = Student.create({
+        ...validStudentProps,
+        guardianDataConsent: consentimentoAtual,
+        cognitiveDifficulty: null,
+        healthProfile: null,
+      }).value!;
+
+      const result = student.update({
+        healthProfile: { allergies: ["Lactose"], medications: [] },
+      });
+      expect(result.isSuccess).toBe(true);
+      expect(result.value?.healthProfile?.allergies).toEqual(["Lactose"]);
+    });
+
+    it("edição sem tocar na saúde não é bloqueada para aluno antigo sem consentimento", () => {
+      const student = Student.create(validStudentProps).value!;
+      const result = student.update({ phone: "(11) 91111-2222" });
+      expect(result.isSuccess).toBe(true);
+    });
+  });
 });

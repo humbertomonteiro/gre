@@ -213,6 +213,31 @@ regras recusam). Ordem segura:
 5. Smoke test: login, listagens, cadastro de aluno e recuperação de
    senha.
 
+## Privacidade e LGPD
+
+- **Política de Privacidade pública** em `/privacidade` (acessível sem
+  login). A versão vigente fica em
+  `core/application/privacy/privacyPolicy.ts`
+  (`PRIVACY_POLICY_VERSION`); ao publicar uma nova versão, atualize a
+  constante e o texto da página — alunos com consentimento de versão
+  anterior passam a aparecer como pendentes de reconsentimento.
+- **Consentimento de tratamento por aluno**
+  (`guardianDataConsent`): obrigatório para cadastrar aluno novo.
+  Dados de saúde (alergias, medicamentos, dificuldades) só podem ser
+  gravados com consentimento; a revogação apaga esses dados e mantém
+  o cadastro básico. Alunos antigos sem consentimento aparecem com o
+  selo "Consentimento pendente" e no banner do painel.
+- **Exportação (portabilidade):** botão "Exportar dados" no cartão do
+  aluno e "Exportar todos os meus dados" em **Privacidade** no menu —
+  ambos geram JSON no navegador.
+- **Exclusão:** apagar um aluno apaga também anotações e
+  mensalidades (com confirmação pelo nome). Excluir a conta (em
+  **Privacidade**) exige digitar EXCLUIR + reautenticação com a
+  senha; a rota `POST /api/account/delete` apaga todos os documentos
+  do dono e o usuário do Firebase Auth.
+- `NEXT_PUBLIC_PRIVACY_CONTACT_EMAIL` (opcional): e-mail exibido na
+  página de privacidade como canal de contato.
+
 ## CI
 
 O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda

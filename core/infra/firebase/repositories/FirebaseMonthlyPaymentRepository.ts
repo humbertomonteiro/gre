@@ -81,6 +81,15 @@ export class FirebaseMonthlyPaymentRepository
     return snap.docs.map((d) => toMonthlyPayment(d.data(), d.id));
   }
 
+  async findAllByUser(userId: string): Promise<MonthlyPayment[]> {
+    const q = query(
+      collection(db, this.col),
+      where("userId", "==", userId)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => toMonthlyPayment(d.data(), d.id));
+  }
+
   async delete(id: string): Promise<void> {
     await deleteDoc(doc(db, this.col, id)).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);

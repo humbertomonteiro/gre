@@ -17,6 +17,8 @@ import {
   Plus,
   Printer,
   Wallet,
+  Download,
+  ShieldCheck,
 } from "lucide-react";
 import { Student } from "@/core/domain/entities";
 import { StudentProps, GRADES, Grade } from "@/core/types/entities";
@@ -27,6 +29,15 @@ import { usePaymentHistory } from "../contexts/usePaymentHistory";
 import { STATUS_CONFIG } from "./paymentStatusConfig";
 import { makeUpdateStudentUseCase } from "@/core/main/factories/student/makeUpdateStudentUseCase";
 import { makeAuthProvider } from "@/core/main/factories/auth/makeAuthProvider";
+import { PRIVACY_POLICY_VERSION } from "@/core/application/privacy/privacyPolicy";
+import {
+  buildStudentExport,
+  exportFileName,
+} from "@/core/application/privacy/exportData";
+import { FirebaseNoteRepository } from "@/core/infra/firebase/repositories/FirebaseNoteRepository";
+import { FirebaseMonthlyPaymentRepository } from "@/core/infra/firebase/repositories/FirebaseMonthlyPaymentRepository";
+import { downloadJson } from "@/app/lib/downloadJson";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 type Tab = "dados" | "anotacoes" | "pagamentos";
@@ -75,6 +86,10 @@ export default function StudentDetailsCard({
   const [noticeFeedback, setNoticeFeedback] = useState("");
   const [isSendingNotice, setIsSendingNotice] = useState(false);
 
+  // Exportação de dados do aluno (LGPD)
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState("");
+
   // Reset do formulário quando o aluno/modo muda (ajuste durante a
   // renderização, padrão recomendado pelo React em vez de useEffect).
   const [prevStudent, setPrevStudent] = useState(student);
@@ -88,6 +103,7 @@ export default function StudentDetailsCard({
     setNoticeSubject("");
     setNoticeBody("");
     setNoticeFeedback("");
+    setExportFeedback("");
   }
 
   useEffect(() => {
@@ -199,6 +215,31 @@ export default function StudentDetailsCard({
       setNoticeFeedback("Falha de conexão ao enviar o aviso.");
     } finally {
       setIsSendingNotice(false);
+    }
+  };
+
+  const handleExportStudent = async () => {
+    setIsExporting(true);
+    setExportFeedback("");
+    try {
+      const [studentNotes, studentPayments] = await Promise.all([
+        new FirebaseNoteRepository().findByStudentId(student.id, student.userId),
+        new FirebaseMonthlyPaymentRepository().findByStudent(
+          student.id,
+          student.userId
+        ),
+      ]);
+      const data = buildStudentExport({
+        student: student.toDTO(),
+        notes: studentNotes.map((n) => n.toDTO()),
+        payments: studentPayments.map((p) => p.toDTO()),
+      });
+      downloadJson(exportFileName(`dados-${student.name}`), data);
+      setExportFeedback("Arquivo de exportação gerado.");
+    } catch {
+      setExportFeedback("Não foi possível exportar os dados. Tente novamente.");
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -390,6 +431,74 @@ export default function StudentDetailsCard({
                   Responsável autorizou receber avisos e cobranças por e-mail
                 </span>
               </label>
+              <div className="border border-slate-200 rounded-xl p-3 space-y-2">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={
+                      editedStudent.guardianDataConsent?.granted === true
+                    }
+                    onChange={(e) =>
+                      setEditedStudent({
+                        ...editedStudent,
+                        guardianDataConsent: {
+                          granted: e.target.checked,
+                          at: new Date().toISOString(),
+                          source: "edicao",
+                          policyVersion: PRIVACY_POLICY_VERSION,
+                        },
+                      })
+                    }
+                    className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-400"
+                  />
+                  <span className="text-sm text-slate-700">
+                    O responsável autorizou o tratamento dos dados do aluno,
+                    incluindo informações de saúde, conforme a{" "}
+                    <Link
+                      href="/privacidade"
+                      target="_blank"
+                      className="text-blue-600 hover:underline"
+                    >
+                      Política de Privacidade
+                    </Link>
+                    .
+                  </span>
+                </label>
+                {editedStudent.guardianDataConsent?.granted !== true &&
+                  Student.hasHealthData(editedStudent) && (
+                    <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg p-2">
+                      Ao salvar sem o consentimento, os dados de saúde
+                      (alergias, medicamentos e dificuldades) serão apagados.
+                    </p>
+                  )}
+                {editedStudent.guardianDataConsent?.granted === true &&
+                  editedStudent.guardianDataConsent?.policyVersion !==
+                    PRIVACY_POLICY_VERSION && (
+                    <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2 space-y-2">
+                      <p>
+                        O consentimento registrado é de uma versão anterior
+                        da política.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditedStudent({
+                            ...editedStudent,
+                            guardianDataConsent: {
+                              granted: true,
+                              at: new Date().toISOString(),
+                              source: "edicao",
+                              policyVersion: PRIVACY_POLICY_VERSION,
+                            },
+                          })
+                        }
+                        className="px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-medium hover:bg-amber-700 transition-colors"
+                      >
+                        Registrar consentimento na versão atual
+                      </button>
+                    </div>
+                  )}
+              </div>
               <Field2
                 label="Escola"
                 value={editedStudent.schoolName}
@@ -540,6 +649,19 @@ export default function StudentDetailsCard({
                       : "Sem autorização do responsável"
                   }
                 />
+                <InfoRow
+                  icon={ShieldCheck}
+                  label="Consentimento de tratamento (LGPD)"
+                  value={
+                    student.dataConsentStatus() === "granted"
+                      ? `Autorizado (política v${student.guardianDataConsent?.policyVersion ?? PRIVACY_POLICY_VERSION})`
+                      : student.dataConsentStatus() === "revoked"
+                        ? "Revogado pelo responsável"
+                        : student.dataConsentStatus() === "outdated"
+                          ? "Pendente — política atualizada, coletar novamente"
+                          : "Pendente — coletar a autorização do responsável"
+                  }
+                />
                 <InfoRow icon={School} label="Escola" value={student.schoolName} />
                 <InfoRow icon={School} label="Série" value={student.grade} />
                 <InfoRow
@@ -614,6 +736,28 @@ export default function StudentDetailsCard({
                   </p>
                 </div>
               )}
+
+              <div className="bg-slate-50 rounded-xl p-4 space-y-2">
+                <p className="text-sm font-medium text-slate-700">
+                  Dados do aluno (LGPD)
+                </p>
+                <p className="text-xs text-slate-500">
+                  Gera um arquivo JSON com o cadastro, as anotações e as
+                  mensalidades deste aluno, para entregar ao responsável
+                  quando solicitado.
+                </p>
+                {exportFeedback && (
+                  <p className="text-sm text-slate-600">{exportFeedback}</p>
+                )}
+                <button
+                  onClick={handleExportStudent}
+                  disabled={isExporting}
+                  className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg text-sm hover:bg-slate-100 disabled:opacity-50 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  {isExporting ? "Gerando..." : "Exportar dados"}
+                </button>
+              </div>
 
               {(student.address || student.cognitiveDifficulty) && (
                 <div className="bg-slate-50 rounded-xl p-4 space-y-3">

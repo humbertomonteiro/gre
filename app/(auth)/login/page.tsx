@@ -224,6 +224,12 @@ export default function Login() {
             Criar Conta
           </Link>
         </p>
+
+        <p className="text-xs text-gray-400 text-center mt-6">
+          <Link href="/privacidade" className="hover:underline">
+            Política de Privacidade
+          </Link>
+        </p>
       </div>
     </div>
   );

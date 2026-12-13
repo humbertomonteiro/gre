@@ -21,6 +21,10 @@ function DeleteConfirmModal({
   onCancel: () => void;
   isLoading: boolean;
 }) {
+  const [typedName, setTypedName] = useState("");
+  const nameMatches =
+    typedName.trim().toLowerCase() === student.name.trim().toLowerCase();
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6">
@@ -34,11 +38,22 @@ function DeleteConfirmModal({
           </div>
         </div>
 
-        <p className="text-sm text-slate-600 mb-6">
+        <p className="text-sm text-slate-600 mb-4">
           Tem certeza que deseja apagar{" "}
           <span className="font-semibold text-slate-800">{student.name}</span>?
-          Todos os dados deste aluno serão removidos permanentemente.
+          O cadastro, as anotações e as mensalidades deste aluno serão
+          removidos permanentemente. Para confirmar, digite o nome do aluno:
         </p>
+
+        <input
+          type="text"
+          value={typedName}
+          onChange={(e) => setTypedName(e.target.value)}
+          placeholder={student.name}
+          aria-label="Digite o nome do aluno para confirmar a exclusão"
+          className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm text-gray-700 mb-6 focus:ring-2 focus:ring-red-400 focus:border-red-400"
+          disabled={isLoading}
+        />
 
         <div className="flex gap-3">
           <button
@@ -50,7 +65,7 @@ function DeleteConfirmModal({
           </button>
           <button
             onClick={onConfirm}
-            disabled={isLoading}
+            disabled={isLoading || !nameMatches}
             className="flex-1 py-2.5 bg-red-600 text-white rounded-xl text-sm font-medium hover:bg-red-700 disabled:opacity-50 transition-colors"
           >
             {isLoading ? "Apagando…" : "Apagar"}
@@ -216,13 +231,26 @@ export default function StudentCard({ student }: { student: Student }) {
 
         {/* Status + valor */}
         <div className="flex items-center justify-between mb-3">
-          <span
-            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-              isActive ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"
-            }`}
-          >
-            {isActive ? "Ativo" : "Pendente"}
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
+                isActive ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"
+              }`}
+            >
+              {isActive ? "Ativo" : "Pendente"}
+            </span>
+            {student.dataConsentStatus() === "revoked" ? (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                Consentimento revogado
+              </span>
+            ) : (
+              student.isDataConsentPending() && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
+                  Consentimento pendente
+                </span>
+              )
+            )}
+          </div>
           <span className="text-sm font-semibold text-slate-800">
             {formatCurrency(student.monthlyPayment)}
           </span>

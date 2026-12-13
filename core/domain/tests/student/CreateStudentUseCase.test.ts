@@ -1,7 +1,7 @@
 import { CreateStudentUseCase } from "../../use-cases/student/CreateStudentUseCase";
 import { Student } from "../../entities";
 import { StudentError, AppError } from "../../../errors";
-import { Grade, GRADES, StudentRepository } from "../../../types/entities";
+import { Grade, GRADES, StudentProps, StudentRepository } from "../../../types/entities";
 
 // Mock do repositório
 const mockStudentRepository: jest.Mocked<StudentRepository> = {
@@ -15,7 +15,7 @@ const mockStudentRepository: jest.Mocked<StudentRepository> = {
 describe("CreateStudentUseCase", () => {
   let useCase: CreateStudentUseCase;
 
-  const validStudentData = {
+  const validStudentData: StudentProps = {
     id: "1",
     userId: "user-123",
     name: "João da Silva",
@@ -28,6 +28,12 @@ describe("CreateStudentUseCase", () => {
     monthlyPayment: 800,
     paymentDay: 10,
     supportStartDate: new Date("2024-01-01"),
+    guardianDataConsent: {
+      granted: true,
+      at: "2026-12-13T10:00:00.000Z",
+      source: "cadastro",
+      policyVersion: "2026-12-13",
+    },
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -96,5 +102,49 @@ describe("CreateStudentUseCase", () => {
     expect(result.isSuccess).toBe(false);
     expect(result.error).toBeInstanceOf(AppError);
     expect(result.error?.message).toContain("Erro no banco");
+  });
+
+  describe("consentimento de tratamento (LGPD)", () => {
+    it("não cadastra aluno sem consentimento do responsável", async () => {
+      const semConsentimento = { ...validStudentData };
+      delete semConsentimento.guardianDataConsent;
+
+      const result = await useCase.execute(semConsentimento);
+
+      expect(result.isSuccess).toBe(false);
+      expect(result.error).toBeInstanceOf(StudentError);
+      expect((result.error as StudentError).field).toBe(
+        "guardianDataConsent"
+      );
+      expect(mockStudentRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("não cadastra com consentimento revogado", async () => {
+      const result = await useCase.execute({
+        ...validStudentData,
+        guardianDataConsent: { granted: false },
+      });
+
+      expect(result.isSuccess).toBe(false);
+      expect(mockStudentRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("não cadastra com consentimento de versão antiga da política", async () => {
+      const result = await useCase.execute({
+        ...validStudentData,
+        guardianDataConsent: {
+          granted: true,
+          at: "2026-01-01T10:00:00.000Z",
+          source: "cadastro",
+          policyVersion: "2026-01-01",
+        },
+      });
+
+      expect(result.isSuccess).toBe(false);
+      expect((result.error as StudentError).field).toBe(
+        "guardianDataConsent"
+      );
+      expect(mockStudentRepository.save).not.toHaveBeenCalled();
+    });
   });
 });

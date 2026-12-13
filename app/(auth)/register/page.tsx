@@ -146,6 +146,14 @@ export default function Register() {
             Fazer Login
           </Link>
         </p>
+
+        <p className="text-xs text-gray-400 text-center mt-6">
+          Ao criar a conta, você concorda com a{" "}
+          <Link href="/privacidade" className="hover:underline">
+            Política de Privacidade
+          </Link>
+          .
+        </p>
       </div>
     </div>
   );
