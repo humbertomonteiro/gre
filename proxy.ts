@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 const PUBLIC_ROUTES = ["/login", "/register"];
 
-// Rotas de API com autenticação própria (CRON_SECRET validado no
-// handler): o proxy não deve redirecioná-las para o login, pois o
-// chamador (Vercel Cron) não carrega o cookie de sessão.
-const API_ROUTES_WITH_OWN_AUTH = ["/api/cron"];
+// Rotas de API têm autenticação própria no handler (CRON_SECRET no
+// cron; ID token do Firebase Auth verificado no servidor nas demais):
+// o proxy não deve redirecioná-las para o login, pois o chamador pode
+// não carregar o cookie de sessão — e o cookie é só um marcador de
+// presença, nunca prova de identidade. Toda rota em /api/ precisa
+// validar a própria autenticação.
+const API_ROUTES_WITH_OWN_AUTH = ["/api/"];
 
 /**
  * Proxy (convenção do Next 16, substitui o antigo middleware).

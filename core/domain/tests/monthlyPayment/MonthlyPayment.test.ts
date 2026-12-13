@@ -141,5 +141,27 @@ describe("MonthlyPayment Entity", () => {
       const payment = makePayment({ status: "paid", paidValue: 200 });
       expect(payment.determineReminderType(new Date(2026, 2, 15))).toBeNull();
     });
+
+    it("canais são independentes: WhatsApp já enviado não bloqueia o e-mail", () => {
+      const payment = makePayment({
+        status: "overdue",
+        overdueSince: new Date(2026, 2, 10),
+        reminders: { lastOverdueReminderDate: "2026-03-15" },
+      });
+      const now = new Date(2026, 2, 15);
+      expect(payment.determineReminderType(now, "whatsapp")).toBeNull();
+      expect(payment.determineReminderType(now, "email")).toBe("overdue");
+    });
+
+    it("canais são independentes: e-mail já enviado não bloqueia o WhatsApp", () => {
+      const payment = makePayment({
+        dueDay: 17,
+        status: "pending",
+        reminders: { email: { upcomingSentAt: new Date(2026, 2, 15) } },
+      });
+      const now = new Date(2026, 2, 15);
+      expect(payment.determineReminderType(now, "email")).toBeNull();
+      expect(payment.determineReminderType(now, "whatsapp")).toBe("upcoming");
+    });
   });
 });

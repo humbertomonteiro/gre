@@ -1,27 +1,66 @@
 import { format } from "date-fns";
 import { MonthlyPayment, Student } from "../../entities";
 import { Result, AppError } from "../../../errors";
-import { MonthlyPaymentRepository } from "../../../types/entities";
+import {
+  MonthlyPaymentRepository,
+  PaymentReminderLog,
+  ReminderChannel,
+  ReminderChannelLog,
+  ReminderType,
+} from "../../../types/entities";
 import { WhatsAppChannelResolver } from "../../../application/whatsapp/whatsappSettings";
 import { buildReminderMessage } from "../../../application/whatsapp/paymentReminderTemplates";
 import { normalizeBrazilianPhone } from "../../../application/whatsapp/normalizePhone";
+import { EmailProvider } from "../../../application/providers/EmailProvider";
+import {
+  buildDueTodayReminderEmail,
+  buildOverdueReminderEmail,
+  buildUpcomingReminderEmail,
+} from "../../../application/email/paymentReminderEmailTemplates";
 
-/** Lembrete não enviado, com o motivo (nunca marcado como enviado). */
+/**
+ * Lembrete não enviado, com o motivo (nunca marcado como enviado).
+ * `channel` identifica o canal que pulou o envio e `reason` é um
+ * código estável (ex.: "sem-consentimento", "telefone-invalido"),
+ * para o cron agregar os motivos por canal.
+ */
 export interface ReminderSkip {
   paymentId: string;
   studentId: string;
+  channel: ReminderChannel;
   reason: string;
 }
 
 export interface SendPaymentRemindersResult {
+  /** Lembretes enviados por WhatsApp. */
   sent: number;
+  /** Lembretes enviados por e-mail. */
+  emailSent: number;
+  /** Lembretes devidos mas não enviados, com o motivo por canal. */
   skipped: ReminderSkip[];
 }
 
+/** Nome anterior do resultado (branch de e-mail), mantido como alias. */
+export type SendRemindersResult = SendPaymentRemindersResult;
+
+/**
+ * Envia os lembretes de mensalidade por WhatsApp e e-mail, com os
+ * canais independentes: o envio (ou a falha) em um não afeta o
+ * outro, e cada canal tem seu próprio registro em `reminders`
+ * (raiz = WhatsApp, `reminders.email` = e-mail).
+ *
+ * - WhatsApp: exige consentimento do responsável (LGPD) e telefone
+ *   válido (normalizado para E.164); o provedor e os templates vêm
+ *   do resolvedor de canal por dono (`whatsappSettings`).
+ * - E-mail: exige e-mail válido e consentimento de e-mail; o
+ *   provedor é o 3º parâmetro opcional — sem ele, o canal e-mail
+ *   fica desligado e nenhum motivo de e-mail é registrado.
+ */
 export class SendPaymentRemindersUseCase {
   constructor(
     private readonly repo: MonthlyPaymentRepository,
-    private readonly channelResolver: WhatsAppChannelResolver
+    private readonly channelResolver: WhatsAppChannelResolver,
+    private readonly emailProvider?: EmailProvider
   ) {}
 
   async execute(
@@ -30,81 +69,212 @@ export class SendPaymentRemindersUseCase {
     now: Date = new Date()
   ): Promise<Result<SendPaymentRemindersResult>> {
     try {
-      let sent = 0;
-      const skipped: ReminderSkip[] = [];
+      const result: SendPaymentRemindersResult = {
+        sent: 0,
+        emailSent: 0,
+        skipped: [],
+      };
 
       for (const payment of payments) {
-        const reminderType = payment.determineReminderType(now);
-        if (!reminderType) continue;
+        const whatsappType = payment.determineReminderType(now, "whatsapp");
+        const emailType = this.emailProvider
+          ? payment.determineReminderType(now, "email")
+          : null;
+        if (!whatsappType && !emailType) continue;
 
-        const skip = (reason: string) =>
-          skipped.push({
+        const skip = (channel: ReminderChannel, reason: string) =>
+          result.skipped.push({
             paymentId: payment.id,
             studentId: payment.studentId,
+            channel,
             reason,
           });
 
         const student = studentsById.get(payment.studentId);
         if (!student) {
-          skip("aluno-nao-encontrado");
+          if (whatsappType) skip("whatsapp", "aluno-nao-encontrado");
+          if (emailType) skip("email", "aluno-nao-encontrado");
           continue;
         }
 
-        // LGPD: sem consentimento registrado do responsável, não envia
-        // (e não marca como enviado — quando autorizar, o próximo
-        // ciclo do cron envia).
-        if (!student.hasWhatsappConsent()) {
-          skip("sem-consentimento");
-          continue;
-        }
+        const reminders: PaymentReminderLog = { ...payment.reminders };
+        let changed = false;
 
-        const to = normalizeBrazilianPhone(student.phone ?? "");
-        if (!to) {
-          skip("telefone-invalido");
-          continue;
-        }
-
-        const resolution = await this.channelResolver.resolveForOwner(
-          payment.userId
-        );
-        if (!resolution.ok) {
-          skip(resolution.reason);
-          continue;
-        }
-
-        const message = buildReminderMessage(
-          reminderType,
-          student,
-          payment,
-          resolution.channel.templateNames,
-          now
-        );
-
-        const result = await resolution.channel.provider.sendMessage({
-          to,
-          ...message,
-        });
-        if (!result.success) {
-          skip(
-            result.error ? `falha-provedor: ${result.error}` : "falha-provedor"
+        // Canal WhatsApp (independente do e-mail).
+        if (whatsappType) {
+          const sent = await this.sendWhatsAppReminder(
+            payment,
+            student,
+            whatsappType,
+            now,
+            skip
           );
-          continue;
+          if (sent) {
+            Object.assign(
+              reminders,
+              markChannelSent(reminders, whatsappType, now)
+            );
+            changed = true;
+            result.sent++;
+          }
         }
 
-        const reminders = { ...payment.reminders };
-        if (reminderType === "upcoming") reminders.upcomingSentAt = now;
-        else if (reminderType === "dueToday") reminders.dueTodaySentAt = now;
-        else reminders.lastOverdueReminderDate = format(now, "yyyy-MM-dd");
+        // Canal e-mail: exige e-mail válido + consentimento registrado.
+        if (emailType && this.emailProvider) {
+          const sent = await this.sendEmailReminder(
+            payment,
+            student,
+            emailType,
+            now,
+            skip
+          );
+          if (sent) {
+            reminders.email = markChannelSent(
+              reminders.email ?? {},
+              emailType,
+              now
+            );
+            changed = true;
+            result.emailSent++;
+          }
+        }
 
-        await this.repo.update(payment.id, { reminders });
-        sent++;
+        if (changed) {
+          await this.repo.update(payment.id, { reminders });
+        }
       }
 
-      return Result.success({ sent, skipped });
+      return Result.success(result);
     } catch (e: unknown) {
       const msg =
         e instanceof Error ? e.message : "Erro ao enviar lembretes de pagamento";
       return Result.failure(new AppError(msg, 500));
     }
   }
+
+  private async sendWhatsAppReminder(
+    payment: MonthlyPayment,
+    student: Student,
+    reminderType: ReminderType,
+    now: Date,
+    skip: (channel: ReminderChannel, reason: string) => void
+  ): Promise<boolean> {
+    // LGPD: sem consentimento registrado do responsável, não envia
+    // (e não marca como enviado — quando autorizar, o próximo
+    // ciclo do cron envia).
+    if (!student.hasWhatsappConsent()) {
+      skip("whatsapp", "sem-consentimento");
+      return false;
+    }
+
+    const to = normalizeBrazilianPhone(student.phone ?? "");
+    if (!to) {
+      skip("whatsapp", "telefone-invalido");
+      return false;
+    }
+
+    const resolution = await this.channelResolver.resolveForOwner(
+      payment.userId
+    );
+    if (!resolution.ok) {
+      skip("whatsapp", resolution.reason);
+      return false;
+    }
+
+    const message = buildReminderMessage(
+      reminderType,
+      student,
+      payment,
+      resolution.channel.templateNames,
+      now
+    );
+
+    try {
+      const sendResult = await resolution.channel.provider.sendMessage({
+        to,
+        ...message,
+      });
+      if (!sendResult.success) {
+        skip(
+          "whatsapp",
+          sendResult.error
+            ? `falha-provedor: ${sendResult.error}`
+            : "falha-provedor"
+        );
+        return false;
+      }
+      return true;
+    } catch (error) {
+      skip(
+        "whatsapp",
+        `falha-provedor: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return false;
+    }
+  }
+
+  private async sendEmailReminder(
+    payment: MonthlyPayment,
+    student: Student,
+    reminderType: ReminderType,
+    now: Date,
+    skip: (channel: ReminderChannel, reason: string) => void
+  ): Promise<boolean> {
+    if (!student.guardianEmail) {
+      skip("email", "sem-email-responsavel");
+      return false;
+    }
+    if (!Student.isValidEmail(student.guardianEmail)) {
+      skip("email", "email-responsavel-invalido");
+      return false;
+    }
+    // LGPD: sem consentimento de e-mail registrado, não envia.
+    if (!student.hasEmailConsent()) {
+      skip("email", "sem-consentimento-email");
+      return false;
+    }
+
+    const email =
+      reminderType === "upcoming"
+        ? buildUpcomingReminderEmail(student, payment)
+        : reminderType === "dueToday"
+        ? buildDueTodayReminderEmail(student, payment)
+        : buildOverdueReminderEmail(student, payment, now);
+
+    try {
+      const sendResult = await this.emailProvider!.sendEmail({
+        to: student.guardianEmail,
+        subject: email.subject,
+        html: email.html,
+        text: email.text,
+      });
+      if (!sendResult.success) {
+        skip(
+          "email",
+          `falha-provedor-email: ${sendResult.error ?? "erro desconhecido"}`
+        );
+        return false;
+      }
+      return true;
+    } catch (error) {
+      skip(
+        "email",
+        `falha-provedor-email: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return false;
+    }
+  }
+}
+
+/** Marca o envio no registro de um canal, preservando os demais campos. */
+function markChannelSent(
+  log: ReminderChannelLog,
+  reminderType: ReminderType,
+  now: Date
+): ReminderChannelLog {
+  const updated = { ...log };
+  if (reminderType === "upcoming") updated.upcomingSentAt = now;
+  else if (reminderType === "dueToday") updated.dueTodaySentAt = now;
+  else updated.lastOverdueReminderDate = format(now, "yyyy-MM-dd");
+  return updated;
 }

@@ -27,6 +27,19 @@ export interface PaymentHistory {
 }
 
 /**
+ * Consentimento do responsável para receber avisos e cobranças por
+ * e-mail (LGPD). `at` é o momento em que o consentimento foi dado (ou
+ * revogado) e `source` registra onde foi coletado ("cadastro",
+ * "edicao", ...). Sem consentimento registrado, nenhum e-mail é
+ * enviado ao responsável.
+ */
+export interface GuardianEmailConsent {
+  granted: boolean;
+  at?: Date;
+  source?: string;
+}
+
+/**
  * Consentimento do responsável para receber lembretes por WhatsApp
  * (LGPD). Sem `granted: true` registrado, o sistema não envia
  * lembretes para o aluno. `at` é a data/hora ISO da autorização e
@@ -49,6 +62,11 @@ export interface StudentProps {
   schoolName: string;
   guardianName: string;
   phone: string;
+  /** E-mail do responsável para avisos/cobranças. Opcional. */
+  guardianEmail?: string | null;
+  /** Consentimento do responsável para receber e-mails. Ausente = não enviar. */
+  guardianEmailConsent?: GuardianEmailConsent | null;
+  /** Consentimento do responsável para receber lembretes por WhatsApp. Ausente = não enviar. */
   guardianWhatsappConsent?: GuardianWhatsappConsent | null;
 
   address?: string | null;
@@ -79,6 +97,8 @@ export interface CreateStudentDTO {
   paymentDay: number;
   supportStartDate: Date;
 
+  guardianEmail?: string | null;
+  guardianEmailConsent?: GuardianEmailConsent | null;
   guardianWhatsappConsent?: GuardianWhatsappConsent | null;
   address?: string | null;
   cognitiveDifficulty?: string | null;

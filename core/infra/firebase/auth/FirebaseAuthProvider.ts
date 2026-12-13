@@ -113,6 +113,11 @@ export class FirebaseAuthProvider implements AuthProvider {
     }
   }
 
+  async getIdToken(): Promise<string | null> {
+    if (!auth.currentUser) return null;
+    return auth.currentUser.getIdToken();
+  }
+
   async deleteCurrentUser() {
     if (auth.currentUser) {
       await deleteUser(auth.currentUser);

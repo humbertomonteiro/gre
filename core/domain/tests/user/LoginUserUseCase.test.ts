@@ -18,6 +18,7 @@ const mockAuth: jest.Mocked<AuthProvider> = {
   getCurrentUser: jest.fn(),
   onAuthStateChanged: jest.fn(),
   sendPasswordReset: jest.fn(),
+  getIdToken: jest.fn(),
   deleteCurrentUser: jest.fn(),
 };
 
