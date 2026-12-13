@@ -64,22 +64,52 @@ for (let i = 0; i < 20 && !link; i++) {
 }
 check("link mágico gerado e enviado (provedor console)", Boolean(link));
 
-// 3) Abrir o link → sessão criada → início com o aluno vinculado.
+// 3) Simular o pré-carregamento de apps de mensagens: GETs no link
+// não podem consumir o token — a resposta é a página de confirmação.
+const prefetch = await page.evaluate(async (url) => {
+  const statuses = [];
+  let html = "";
+  for (let i = 0; i < 2; i++) {
+    const res = await fetch(url);
+    statuses.push(res.status);
+    html = await res.text();
+  }
+  return { statuses, html };
+}, link);
+check(
+  "prefetch (GET) não consome o token e mostra a confirmação",
+  prefetch.statuses.every((s) => s === 200) && prefetch.html.includes("Entrar"),
+  prefetch.statuses.join(",")
+);
+
+// 4) Abrir o link → página de confirmação → Entrar → sessão → início.
 await page.goto(link, { waitUntil: "networkidle" });
-check("link redireciona para /portal/inicio", page.url().includes("/portal/inicio"), page.url());
+check(
+  "link abre a página de confirmação",
+  page.url().includes("/portal/acesso"),
+  page.url()
+);
+await page.screenshot({ path: path.join(OUT, "02-confirmacao.png") });
+await page.click('button[type="submit"]');
+await page.waitForURL("**/portal/inicio", { timeout: 15000 });
+check("Entrar redireciona para /portal/inicio", page.url().includes("/portal/inicio"), page.url());
 await page.waitForSelector("text=Aluno Portal Um", { timeout: 15000 });
 check("início lista o aluno vinculado", true);
-await page.screenshot({ path: path.join(OUT, "02-inicio.png") });
+await page.screenshot({ path: path.join(OUT, "03-inicio.png") });
 
-// 4) Reusar o mesmo link → recusado (uso único). O fetch segue o
-// redirecionamento e a URL final deve ser a tela de entrada com aviso.
+// 5) Reusar o mesmo token (POST) → recusado (uso único). O fetch
+// segue o redirecionamento e a URL final deve ser a tela de
+// entrada com aviso.
 const reuse = await page.evaluate(async (url) => {
-  const res = await fetch(url);
+  const token = new URL(url).searchParams.get("token");
+  const form = new FormData();
+  form.set("token", token ?? "");
+  const res = await fetch("/portal/acesso", { method: "POST", body: form });
   return res.url;
 }, link);
-check("link reutilizado é recusado", reuse.includes("erro=link"), reuse);
+check("token reutilizado é recusado", reuse.includes("erro=link"), reuse);
 
-// 5) Página do aluno: pagamentos, multa, comunicados e relatório.
+// 6) Página do aluno: pagamentos, multa, comunicados e relatório.
 await page.click("text=Aluno Portal Um");
 await page.waitForSelector("text=Pagamentos", { timeout: 15000 });
 const bodyText = await page.textContent("body");
@@ -88,29 +118,29 @@ check("mostra atraso de novembro com valor atualizado", bodyText.includes("Novem
 check("mostra comunicado da turma", bodyText.includes("Recesso de fim de ano"));
 check("mostra relatório do aluno", bodyText.includes("Relatório de dezembro"));
 check("não expõe dados de saúde", !/alergia|medicamento/i.test(bodyText));
-await page.screenshot({ path: path.join(OUT, "03-aluno.png"), fullPage: true });
+await page.screenshot({ path: path.join(OUT, "04-aluno.png"), fullPage: true });
 
-// 6) Recibo da mensalidade paga.
+// 7) Recibo da mensalidade paga.
 await page.click("text=Recibo");
 await page.waitForSelector("text=Recibo de pagamento", { timeout: 15000 });
 const receiptText = await page.textContent("body");
 check("recibo traz valor e competência", receiptText.includes("120") && receiptText.includes("outubro de 2026"));
-await page.screenshot({ path: path.join(OUT, "04-recibo.png") });
+await page.screenshot({ path: path.join(OUT, "05-recibo.png") });
 
-// 7) Documentos: contrato + cronograma.
+// 8) Documentos: contrato + cronograma.
 await page.goto(`${BASE}/portal/aluno/aluno-portal-1/documentos`, { waitUntil: "networkidle" });
 await page.waitForSelector("text=Cronograma de parcelas", { timeout: 15000 });
 check("documentos mostram contrato e cronograma", true);
-await page.screenshot({ path: path.join(OUT, "05-documentos.png"), fullPage: true });
+await page.screenshot({ path: path.join(OUT, "06-documentos.png"), fullPage: true });
 
-// 8) Tentar acessar o aluno 2 (não vinculado) → 403.
+// 9) Tentar acessar o aluno 2 (não vinculado) → 403.
 const forbidden = await page.evaluate(async () => {
   const res = await fetch("/api/portal/students/aluno-portal-2");
   return res.status;
 });
 check("outro aluno retorna 403", forbidden === 403, `status ${forbidden}`);
 
-// 9) Revogar pela API da escola (login da professora) → sessão cortada.
+// 10) Revogar pela API da escola (login da professora) → sessão cortada.
 const authRes = await fetch(
   "http://127.0.0.1:9299/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=dummy",
   {
@@ -141,7 +171,7 @@ const afterRevoke = await page.evaluate(async () => {
 });
 check("sessão cortada após revogação (401)", afterRevoke === 401, `status ${afterRevoke}`);
 
-// 10) Gestão pela escola: status reflete último acesso e auditoria.
+// 11) Gestão pela escola: status reflete último acesso e auditoria.
 const statusRes = await fetch(`${BASE}/api/portal/admin/students/aluno-portal-1`, {
   headers: { Authorization: `Bearer ${authData.idToken}` },
 });

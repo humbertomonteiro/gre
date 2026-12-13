@@ -204,6 +204,7 @@ check("link mágico do portal gerado", Boolean(link));
 if (!link) throw new Error("link do portal não foi gerado");
 
 await page.goto(link, { waitUntil: "domcontentloaded" });
+await page.click('button[type="submit"]');
 await page.waitForSelector("text=Ana Beatriz Demo", { timeout: 15000 });
 await page.click("text=Ana Beatriz Demo");
 await page.waitForTimeout(1800);

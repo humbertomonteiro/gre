@@ -178,4 +178,31 @@ describe("verifyFirebaseIdToken", () => {
       IdTokenVerificationError
     );
   });
+
+  it("no emulador de Auth aceita token sem assinatura, validando as claims", async () => {
+    process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9299";
+    try {
+      const fetchImpl = certsFetch({ [KID]: publicPem });
+      const emulatorToken = `${base64UrlJson({
+        alg: "none",
+        kid: "fakekid",
+        typ: "JWT",
+      })}.${base64UrlJson(validClaims())}.`;
+      const result = await verify(emulatorToken, fetchImpl);
+      expect(result.uid).toBe("dono-1");
+      // Sem assinatura, nenhum certificado é buscado.
+      expect(fetchImpl).not.toHaveBeenCalled();
+
+      const expired = `${base64UrlJson({
+        alg: "none",
+        kid: "fakekid",
+        typ: "JWT",
+      })}.${base64UrlJson(validClaims({ exp: NOW - 3600 }))}.`;
+      await expect(verify(expired, fetchImpl)).rejects.toBeInstanceOf(
+        IdTokenVerificationError
+      );
+    } finally {
+      delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
+    }
+  });
 });
