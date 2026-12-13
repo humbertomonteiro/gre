@@ -56,11 +56,32 @@ describe("civilDate (datas civis YYYY-MM-DD)", () => {
   describe("toCivilDate (normalização de legado)", () => {
     it("aceita civil, string ISO e Date", () => {
       expect(toCivilDate("2026-03-10")).toBe("2026-03-10");
-      // Timestamp legado de meia-noite UTC (gravado de <input type=date>)
-      expect(toCivilDate("2026-03-10T00:00:00.000Z")).toBe("2026-03-09");
       expect(toCivilDate(new Date(Date.UTC(2026, 2, 10, 12)))).toBe("2026-03-10");
       expect(toCivilDate("lixo")).toBeNull();
       expect(toCivilDate(undefined)).toBeNull();
+    });
+
+    it("meia-noite UTC preserva a data digitada (data UTC)", () => {
+      // Timestamp legado de meia-noite UTC (gravado de <input type=date>):
+      // a pessoa digitou 10/03; converter em Fortaleza mostraria 09/03.
+      expect(toCivilDate("2026-03-10T00:00:00.000Z")).toBe("2026-03-10");
+      expect(toCivilDate(new Date(Date.UTC(2023, 11, 16)))).toBe("2023-12-16");
+      expect(toCivilDate("2026-12-13T00:00:00Z")).toBe("2026-12-13");
+    });
+
+    it("fora da meia-noite UTC, converte no fuso de Fortaleza", () => {
+      // 03:00Z = 00:00 em Fortaleza: mesmo dia.
+      expect(toCivilDate("2026-03-10T03:00:00.000Z")).toBe("2026-03-10");
+      // 01:00Z = 22:00 do dia anterior em Fortaleza.
+      expect(toCivilDate("2026-03-10T01:00:00.000Z")).toBe("2026-03-09");
+      // 00:00:00.001Z não é meia-noite exata: segue o fuso.
+      expect(toCivilDate("2026-03-10T00:00:00.001Z")).toBe("2026-03-09");
+    });
+
+    it("civilDateFromInstant não muda: meia-noite UTC é o dia anterior em Fortaleza", () => {
+      expect(civilDateFromInstant(new Date("2026-03-10T00:00:00Z"))).toBe(
+        "2026-03-09"
+      );
     });
   });
 
