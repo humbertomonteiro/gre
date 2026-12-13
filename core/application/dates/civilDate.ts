@@ -99,20 +99,48 @@ export function todayCivil(now: Date = new Date()): CivilDate {
 }
 
 /**
+ * O instante é exatamente meia-noite UTC (00:00:00.000Z)? É a
+ * assinatura de uma data digitada num campo de data
+ * (`<input type="date">` → `new Date("YYYY-MM-DD")` grava
+ * meia-noite UTC): a data que a pessoa digitou é a data UTC.
+ */
+function isUtcMidnight(instant: Date): boolean {
+  return (
+    instant.getUTCHours() === 0 &&
+    instant.getUTCMinutes() === 0 &&
+    instant.getUTCSeconds() === 0 &&
+    instant.getUTCMilliseconds() === 0
+  );
+}
+
+/**
  * Normaliza uma entrada de data (Date, string ISO ou data civil)
- * para data civil. Datas civis válidas passam direto; instantes são
- * convertidos no fuso do GRE; o restante retorna `null`.
+ * para data civil. Datas civis válidas passam direto; o restante
+ * retorna `null` quando não é uma data reconhecível.
+ *
+ * Instantes exatamente em meia-noite UTC convertem para a data
+ * UTC: eles nasceram de um campo de data, e converter no fuso do
+ * GRE exibiria o dia anterior ao digitado (o bug de fuso que esta
+ * migração corrige). Demais instantes convertem no fuso do GRE,
+ * como `civilDateFromInstant`.
  */
 export function toCivilDate(value: unknown): CivilDate | null {
   if (isCivilDate(value)) return value;
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return civilDateFromInstant(value);
+  const instant =
+    value instanceof Date
+      ? value
+      : typeof value === "string"
+        ? new Date(value)
+        : null;
+  if (!instant || Number.isNaN(instant.getTime())) return null;
+  if (isUtcMidnight(instant)) {
+    return civilDateFromParts(
+      instant.getUTCFullYear(),
+      instant.getUTCMonth() + 1,
+      instant.getUTCDate()
+    );
   }
-  if (typeof value === "string") {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) return civilDateFromInstant(parsed);
-  }
-  return null;
+  return civilDateFromInstant(instant);
 }
 
 /** Compara duas datas civis: -1, 0 ou 1. */

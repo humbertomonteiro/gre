@@ -77,6 +77,33 @@ describe("migrate-money-dates (planejador)", () => {
         supportStartDate: "2024-01-01",
       },
     },
+    tresHorasUtc: {
+      kind: "student",
+      data: {
+        monthlyPayment: 200,
+        birthDate: d("2015-06-10T03:00:00Z"),
+        supportStartDate: "2024-01-01",
+      },
+    },
+    umaHoraUtc: {
+      kind: "student",
+      data: {
+        monthlyPayment: 200,
+        birthDate: d("2015-06-10T01:00:00Z"),
+        supportStartDate: "2024-01-01",
+      },
+    },
+    pagamentoMeiaNoiteUtc: {
+      kind: "payment",
+      data: {
+        month: 3,
+        year: 2026,
+        dueDay: 10,
+        expectedValue: 200,
+        status: "paid",
+        paidAt: d("2026-03-12T00:00:00Z"),
+      },
+    },
     tresCasas: {
       kind: "student",
       data: {
@@ -157,10 +184,33 @@ describe("migrate-money-dates (planejador)", () => {
     expect(plan.centsTotal).toBe(19990);
   });
 
-  it("sinaliza timestamp de meia-noite UTC (dia exibido em Fortaleza)", () => {
+  it("meia-noite UTC preserva a data digitada e sinaliza o bug de exibição", () => {
     const plan = plans.meiaNoiteUtc;
+    expect(plan.update.birthDate).toBe("2015-06-10");
+    expect(plan.flags.some((f) => f.includes("meia-noite UTC"))).toBe(true);
+    expect(plan.flags.some((f) => f.includes("data digitada 2015-06-10"))).toBe(
+      true
+    );
+    expect(plan.flags.some((f) => f.includes("2015-06-09"))).toBe(true);
+  });
+
+  it("03:00Z é o mesmo dia em Fortaleza, sem sinalização indevida", () => {
+    const plan = plans.tresHorasUtc;
+    expect(plan.update.birthDate).toBe("2015-06-10");
+    expect(plan.flags).toEqual([]);
+  });
+
+  it("01:00Z converte para o dia anterior em Fortaleza, com sinalização", () => {
+    const plan = plans.umaHoraUtc;
     expect(plan.update.birthDate).toBe("2015-06-09");
     expect(plan.flags.some((f) => f.includes("Fortaleza"))).toBe(true);
+    expect(plan.flags.some((f) => f.includes("meia-noite UTC"))).toBe(false);
+  });
+
+  it("paidAt em meia-noite UTC preserva a data digitada em paidAtDate", () => {
+    const plan = plans.pagamentoMeiaNoiteUtc;
+    expect(plan.update.paidAtDate).toBe("2026-03-12");
+    expect(plan.flags.some((f) => f.includes("meia-noite UTC"))).toBe(true);
   });
 
   it("não converte valor com mais de 2 casas decimais nem negativo", () => {

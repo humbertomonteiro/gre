@@ -43,6 +43,11 @@
 // centavos divergentes do legado, campo ausente) são sinalizados e
 // NÃO convertidos — o app continua lendo o formato legado deles.
 //
+// Datas legadas em meia-noite UTC exata (assinatura de data
+// digitada em campo de data) convertem para a data UTC — a data
+// digitada — com sinalização: a exibição antiga mostrava o dia
+// anterior em Fortaleza pelo bug de fuso.
+//
 // No emulador:
 //   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 GCLOUD_PROJECT=demo-gre \
 //     node scripts/migrate-money-dates.mjs --apply --backup /tmp/b.json
@@ -100,7 +105,25 @@ export function dueDateFor(year, month, dueDay) {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-/** Timestamp/Date/string ISO → data civil em Fortaleza. */
+/** O instante é exatamente meia-noite UTC (00:00:00.000Z)? */
+export function isUtcMidnight(date) {
+  return (
+    date.getUTCHours() === 0 &&
+    date.getUTCMinutes() === 0 &&
+    date.getUTCSeconds() === 0 &&
+    date.getUTCMilliseconds() === 0
+  );
+}
+
+/**
+ * Timestamp/Date/string ISO → data civil.
+ *
+ * Meia-noite UTC exata é a assinatura de uma data digitada num
+ * campo de data (`<input type="date">` grava meia-noite UTC): a
+ * data digitada é a data UTC, e converter em Fortaleza exibiria o
+ * dia anterior (o bug de fuso). Demais instantes convertem em
+ * Fortaleza, como no app (core/application/dates/civilDate.ts).
+ */
 export function toCivilDate(value) {
   if (value == null) return null;
   if (isCivilDateString(value)) return value;
@@ -113,7 +136,33 @@ export function toCivilDate(value) {
           ? new Date(value)
           : null;
   if (!date || Number.isNaN(date.getTime())) return null;
+  if (isUtcMidnight(date)) return date.toISOString().slice(0, 10);
   return civilDateFromInstant(date);
+}
+
+/**
+ * Converte um instante legado para data civil com a sinalização
+ * adequada: meia-noite UTC preserva a data digitada (UTC) e
+ * sinaliza que a exibição antiga mostrava o dia anterior; fora da
+ * meia-noite, divergência UTC×Fortaleza converte para Fortaleza
+ * com sinalização.
+ */
+function planInstantConversion(fieldLabel, instant) {
+  const utcDate = instant.toISOString().slice(0, 10);
+  const fortalezaDate = civilDateFromInstant(instant);
+  if (isUtcMidnight(instant)) {
+    return {
+      civil: utcDate,
+      flag: `${fieldLabel}: timestamp ${instant.toISOString()} é meia-noite UTC (data digitada em campo de data) — preservada a data digitada ${utcDate}; a exibição antiga mostrava ${fortalezaDate} em Fortaleza (dia anterior) pelo bug de fuso`,
+    };
+  }
+  if (utcDate !== fortalezaDate) {
+    return {
+      civil: fortalezaDate,
+      flag: `${fieldLabel}: timestamp ${instant.toISOString()} cai em ${fortalezaDate} em Fortaleza (UTC: ${utcDate}) — convertido para o dia em Fortaleza`,
+    };
+  }
+  return { civil: fortalezaDate, flag: null };
 }
 
 function toInstant(value) {
@@ -196,13 +245,8 @@ function planCivilField(data, field, { required = true } = {}) {
     flags.push(`${field} em formato não reconhecido (${JSON.stringify(value)})`);
     return { update, changes, flags };
   }
-  const civil = civilDateFromInstant(instant);
-  const utcDate = instant.toISOString().slice(0, 10);
-  if (utcDate !== civil) {
-    flags.push(
-      `${field}: timestamp ${instant.toISOString()} cai em ${civil} em Fortaleza (UTC: ${utcDate}) — convertido para o dia exibido no Brasil`
-    );
-  }
+  const { civil, flag } = planInstantConversion(field, instant);
+  if (flag) flags.push(flag);
   update[field] = civil;
   changes.push(`${field} ${instant.toISOString()} → "${civil}"`);
   return { update, changes, flags };
@@ -227,13 +271,11 @@ function planCivilFromLegacy(data, legacyField, civilField) {
     flags.push(`${legacyField} em formato não reconhecido`);
     return { update, changes, flags };
   }
-  const converted = civilDateFromInstant(instant);
-  const utcDate = instant.toISOString().slice(0, 10);
-  if (utcDate !== converted) {
-    flags.push(
-      `${legacyField}: timestamp ${instant.toISOString()} cai em ${converted} em Fortaleza (UTC: ${utcDate})`
-    );
-  }
+  const { civil: converted, flag } = planInstantConversion(
+    legacyField,
+    instant
+  );
+  if (flag) flags.push(flag);
   update[civilField] = converted;
   changes.push(`${legacyField} ${instant.toISOString()} → ${civilField} "${converted}"`);
   return { update, changes, flags };
