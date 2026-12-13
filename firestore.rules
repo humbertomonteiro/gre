@@ -92,6 +92,27 @@ service cloud.firestore {
       allow delete: if ownerOnly();
     }
 
+    // Configuração de WhatsApp do professor: o id do documento é o
+    // UID (um documento por dono). O token de acesso da Meta nunca
+    // fica aqui — ele vive só no servidor; as regras rejeitam
+    // qualquer campo de token para impedir gravação acidental.
+    match /whatsappSettings/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && !('accessToken' in request.resource.data)
+        && !('token' in request.resource.data);
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && !('accessToken' in request.resource.data)
+        && !('token' in request.resource.data);
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+      // Sem listagem: o app/cron busca a configuração pelo UID.
+      allow list: if false;
+    }
+
     // Qualquer outra coleção: negado por padrão.
     match /{document=**} {
       allow read, write: if false;

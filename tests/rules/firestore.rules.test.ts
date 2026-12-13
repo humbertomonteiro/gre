@@ -196,6 +196,69 @@ describe.each(DATA_COLLECTIONS)("coleção %s", (collectionName) => {
   });
 });
 
+describe("whatsappSettings/{uid}", () => {
+  const validSettings = {
+    userId: OWNER,
+    phoneNumberId: "1234567890",
+    wabaId: "9876543210",
+    enabled: true,
+  };
+
+  it("dono cria, lê, atualiza e apaga a própria configuração", async () => {
+    const db = ownerDb();
+    const ref = doc(db, "whatsappSettings", OWNER);
+
+    await assertSucceeds(setDoc(ref, validSettings));
+    await assertSucceeds(getDoc(ref));
+    await assertSucceeds(updateDoc(ref, { enabled: false }));
+    await assertSucceeds(deleteDoc(ref));
+  });
+
+  it("outro usuário não lê nem escreve a configuração alheia", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(
+        doc(context.firestore(), "whatsappSettings", OWNER),
+        validSettings
+      );
+    });
+    const db = otherDb();
+    const ref = doc(db, "whatsappSettings", OWNER);
+
+    await assertFails(getDoc(ref));
+    await assertFails(updateDoc(ref, { enabled: false }));
+    await assertFails(deleteDoc(ref));
+    await assertFails(
+      setDoc(doc(db, "whatsappSettings", OTHER), {
+        ...validSettings,
+        userId: OWNER,
+      })
+    );
+  });
+
+  it("não autenticado não acessa", async () => {
+    const db = anonDb();
+
+    await assertFails(getDoc(doc(db, "whatsappSettings", OWNER)));
+    await assertFails(setDoc(doc(db, "whatsappSettings", OWNER), validSettings));
+  });
+
+  it("gravar token de acesso é negado (token vive só no servidor)", async () => {
+    const db = ownerDb();
+    const ref = doc(db, "whatsappSettings", OWNER);
+
+    await assertFails(setDoc(ref, { ...validSettings, accessToken: "x" }));
+    await assertFails(setDoc(ref, { ...validSettings, token: "x" }));
+
+    await assertSucceeds(setDoc(ref, validSettings));
+    await assertFails(updateDoc(ref, { accessToken: "x" }));
+  });
+
+  it("listagem de configurações é negada", async () => {
+    const db = ownerDb();
+    await assertFails(getDocs(collection(db, "whatsappSettings")));
+  });
+});
+
 describe("coleções desconhecidas", () => {
   it("são negadas por padrão", async () => {
     const db = ownerDb();

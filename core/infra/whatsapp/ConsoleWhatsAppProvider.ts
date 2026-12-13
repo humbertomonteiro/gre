@@ -5,10 +5,9 @@ import {
 } from "../../application/providers/WhatsAppProvider";
 
 /**
- * Implementação padrão enquanto nenhum provedor real de WhatsApp é
- * configurado: apenas loga a mensagem no console. Trocar por um provedor
- * real (Z-API, Meta Cloud API, Twilio, etc.) é um novo arquivo aqui + um
- * `case` novo em `makeWhatsAppProvider`, sem tocar nos use-cases.
+ * Provedor de desenvolvimento/depuração: apenas loga a mensagem no
+ * console, sem envio real. É o padrão enquanto WHATSAPP_PROVIDER não
+ * é "meta" (ver makeWhatsAppChannelResolver).
  */
 export class ConsoleWhatsAppProvider implements WhatsAppProvider {
   async sendMessage(message: WhatsAppMessage): Promise<WhatsAppSendResult> {
@@ -16,11 +15,16 @@ export class ConsoleWhatsAppProvider implements WhatsAppProvider {
     // mascarado e o corpo da mensagem (nome do responsável/aluno,
     // valores) só aparece com WHATSAPP_DEBUG_LOG=1 (uso local).
     const maskedTo = message.to.replace(/\d(?=\d{4})/g, "*");
+    const templateInfo = message.template
+      ? ` (template ${message.template.name})`
+      : "";
     if (process.env.WHATSAPP_DEBUG_LOG === "1") {
-      console.log(`[WhatsApp:console] para ${maskedTo}:\n${message.body}`);
+      console.log(
+        `[WhatsApp:console] para ${maskedTo}${templateInfo}:\n${message.body}`
+      );
     } else {
       console.log(
-        `[WhatsApp:console] lembrete para ${maskedTo} (${message.body.length} caracteres)`
+        `[WhatsApp:console] lembrete para ${maskedTo} (${message.body.length} caracteres)${templateInfo}`
       );
     }
     return { success: true };

@@ -68,6 +68,35 @@ Admin SDK (somente servidor). Enquanto nenhum provedor real de
 WhatsApp estiver configurado, as mensagens apenas são registradas no
 log do servidor, com o telefone mascarado.
 
+Os lembretes só são enviados para responsáveis com consentimento
+registrado no cadastro do aluno ("Responsável autorizou receber
+lembretes por WhatsApp", LGPD) e com telefone válido; os demais são
+pulados com o motivo registrado na resposta do cron, sem serem
+marcados como enviados.
+
+### WhatsApp real (Meta Cloud API)
+
+Com `WHATSAPP_PROVIDER=meta`, os lembretes saem pela Meta WhatsApp
+Cloud API como *template messages* de utilidade aprovadas
+(`lembrete_vencimento_2dias`, `lembrete_vencimento_hoje`,
+`lembrete_atraso` — textos em
+`core/application/whatsapp/paymentReminderTemplates.ts`). Configuração:
+
+1. Crie a conta Meta Business e a conta do WhatsApp Business (WABA),
+   registrando o número que enviará as mensagens.
+2. Submeta os 3 templates (categoria utilidade, idioma pt_BR) para
+   aprovação na Meta.
+3. Gere um token permanente via usuário do sistema com acesso à WABA.
+4. Na Vercel (Environment Variables), defina `WHATSAPP_PROVIDER=meta`,
+   `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` e,
+   opcionalmente, `WHATSAPP_WABA_ID` e `WHATSAPP_API_VERSION`.
+
+A configuração pode ser ajustada por professor na coleção
+`whatsappSettings` do Firestore (documento com id = UID do professor;
+campos `wabaId`, `phoneNumberId`, `templateNames`, `enabled`) — sem
+documento, valem as variáveis de ambiente. O token nunca fica no
+Firestore: ele vive só nas variáveis de ambiente do servidor.
+
 ## Scripts
 
 | Script | O que faz |

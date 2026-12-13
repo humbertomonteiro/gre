@@ -270,6 +270,34 @@ export default function StudentDetailsCard({
                   setEditedStudent({ ...editedStudent, phone: v })
                 }
               />
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    editedStudent.guardianWhatsappConsent?.granted === true
+                  }
+                  onChange={(e) =>
+                    setEditedStudent({
+                      ...editedStudent,
+                      guardianWhatsappConsent: e.target.checked
+                        ? {
+                            granted: true,
+                            at: new Date().toISOString(),
+                            source: "edicao",
+                          }
+                        : { granted: false },
+                    })
+                  }
+                  className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-400"
+                />
+                <span className="text-sm text-slate-700">
+                  Responsável autorizou receber lembretes por WhatsApp
+                  <span className="block text-xs text-slate-500 mt-0.5">
+                    Sem essa autorização, o sistema não envia lembretes de
+                    mensalidade para o responsável (LGPD).
+                  </span>
+                </span>
+              </label>
               <Field2
                 label="Responsável"
                 value={editedStudent.guardianName}
@@ -404,6 +432,15 @@ export default function StudentDetailsCard({
               <div className="bg-slate-50 rounded-xl p-4 space-y-3">
                 <InfoRow icon={Users} label="Responsável" value={student.guardianName} />
                 <InfoRow icon={Phone} label="Telefone" value={student.phone} />
+                <InfoRow
+                  icon={Phone}
+                  label="Lembretes por WhatsApp"
+                  value={
+                    student.hasWhatsappConsent()
+                      ? "Autorizado pelo responsável"
+                      : "Sem autorização do responsável"
+                  }
+                />
                 <InfoRow icon={School} label="Escola" value={student.schoolName} />
                 <InfoRow icon={School} label="Série" value={student.grade} />
                 <InfoRow

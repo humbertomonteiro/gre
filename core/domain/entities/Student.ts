@@ -95,6 +95,7 @@ export class Student {
       this.validateDates();
       this.validateHealthProfile();
       this.validateGuardian();
+      this.validateWhatsappConsent();
       this.validateSchool();
       this.validateAddress();
       this.validateCognitiveDifficulty();
@@ -255,6 +256,32 @@ export class Student {
       );
   }
 
+  private validateWhatsappConsent(): void {
+    const { guardianWhatsappConsent } = this.props;
+    if (guardianWhatsappConsent == null) return;
+
+    if (typeof guardianWhatsappConsent !== "object")
+      throw new StudentError(
+        "guardianWhatsappConsent",
+        "O consentimento de WhatsApp deve ser um objeto válido."
+      );
+
+    if (typeof guardianWhatsappConsent.granted !== "boolean")
+      throw new StudentError(
+        "guardianWhatsappConsent",
+        "O consentimento de WhatsApp deve indicar se foi concedido."
+      );
+
+    if (
+      guardianWhatsappConsent.at !== undefined &&
+      Number.isNaN(Date.parse(guardianWhatsappConsent.at))
+    )
+      throw new StudentError(
+        "guardianWhatsappConsent",
+        "A data do consentimento de WhatsApp é inválida."
+      );
+  }
+
   private validateSchool(): void {
     const { schoolName } = this.props;
     if (!schoolName?.trim())
@@ -318,6 +345,14 @@ export class Student {
   }
   get phone() {
     return this.props.phone;
+  }
+  get guardianWhatsappConsent() {
+    return this.props.guardianWhatsappConsent;
+  }
+
+  /** LGPD: lembretes por WhatsApp só vão para responsáveis que autorizaram. */
+  public hasWhatsappConsent(): boolean {
+    return this.props.guardianWhatsappConsent?.granted === true;
   }
   get address() {
     return this.props.address;
