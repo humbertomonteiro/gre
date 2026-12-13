@@ -6,8 +6,10 @@ import type {
   ContractRenewal,
   ContractStatus,
 } from "../../application/contract/contract";
+import type { PricingPlanSnapshot } from "../../application/pricing/pricing";
 
 export type { ContractDurationMonths, ContractRenewal, ContractStatus };
+export type { PricingPlanSnapshot };
 
 export const GRADES = [
   "Infantil 4",
@@ -127,6 +129,16 @@ export interface StudentProps {
   contractTerminationReason?: string | null;
   contractRenewals?: ContractRenewal[];
 
+  /** Nível de ensino do plano de preços (ex.: "Educação Infantil"). */
+  educationLevel?: string | null;
+  /**
+   * Plano de preços contratado (semestre, nível, duração e faixas
+   * da tabela no momento da contratação) — base do recálculo de
+   * cancelamento e do documento do contrato. Ausente em alunos
+   * antigos ou sem plano de tabela.
+   */
+  pricingPlan?: PricingPlanSnapshot | null;
+
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -157,10 +169,14 @@ export interface CreateStudentDTO {
   reportHistory?: string[];
   healthProfile?: HealthProfile | null;
 
-  /** Duração do contrato: 6, 12 ou null (indefinido). Padrão: indefinido. */
+  /** Duração do contrato: 1–24 meses ou null (indefinido). Padrão: indefinido. */
   contractDurationMonths?: ContractDurationMonths;
   /** Início do contrato. Padrão: a data de início do atendimento. */
   contractStartDate?: CivilDate;
+  /** Nível de ensino do plano de preços. */
+  educationLevel?: string | null;
+  /** Plano de preços contratado (snapshot da tabela). */
+  pricingPlan?: PricingPlanSnapshot | null;
 }
 
 export type UpdateStudentDTO = Partial<

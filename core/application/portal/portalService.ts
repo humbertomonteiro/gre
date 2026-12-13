@@ -10,9 +10,11 @@ import {
 } from "@/core/application/dates/civilDate";
 import {
   contractInfoOf,
+  isContractDuration,
   isMonthInContract,
   type ContractFields,
 } from "@/core/application/contract/contract";
+import type { PricingSettingsReader } from "@/core/infra/firebase-admin/repositories/AdminPricingSettingsRepository";
 import type {
   LateFeeConfig,
   LateFeeConfigReader,
@@ -74,6 +76,7 @@ export class PortalService {
     private readonly emailProvider: EmailProvider,
     private readonly secret: string | null,
     private readonly lateFeeReader: LateFeeConfigReader,
+    private readonly pricingReader?: PricingSettingsReader,
     private readonly now: () => number = () => Date.now()
   ) {}
 
@@ -282,11 +285,11 @@ export class PortalService {
   /** Campos de contrato do registro, no formato do módulo de contratos. */
   private contractFields(student: PortalStudentRecord): ContractFields {
     return {
-      contractDurationMonths:
-        student.contractDurationMonths === 6 ||
-        student.contractDurationMonths === 12
-          ? student.contractDurationMonths
-          : null,
+      contractDurationMonths: isContractDuration(
+        student.contractDurationMonths
+      )
+        ? student.contractDurationMonths
+        : null,
       contractStartDate: isCivilDate(student.contractStartDate ?? "")
         ? (student.contractStartDate as CivilDate)
         : undefined,
@@ -320,14 +323,16 @@ export class PortalService {
     const fields = this.contractFields(student);
     return payments.filter(
       (p) =>
-        !isMonthBeforeStart(start, p.month, p.year) &&
-        isMonthInContract(fields, start, p.month, p.year)
+        p.kind === "acerto-rescisao" ||
+        (!isMonthBeforeStart(start, p.month, p.year) &&
+          isMonthInContract(fields, start, p.month, p.year))
     );
   }
 
   private toPaymentView(
     payment: Awaited<ReturnType<PortalRepository["findPaymentsByStudentId"]>>[number],
-    lateFee: LateFeeConfig
+    lateFee: LateFeeConfig,
+    onTimeDiscountCents = 0
   ): PortalPaymentView {
     const entity = MonthlyPayment.create({
       id: payment.id,
@@ -339,6 +344,9 @@ export class PortalService {
       dueDate: payment.dueDate as CivilDate,
       expectedValueCents: payment.expectedValueCents,
       paidValueCents: payment.paidValueCents,
+      discountCents: payment.discountCents,
+      kind: payment.kind === "acerto-rescisao" ? "acerto-rescisao" : undefined,
+      label: payment.label,
       status: payment.status,
       paidAtDate: payment.paidAtDate as CivilDate | undefined,
       overdueSinceDate: payment.overdueSinceDate as CivilDate | undefined,
@@ -346,7 +354,7 @@ export class PortalService {
     });
     const now = new Date(this.now());
     const amountDueCents = entity.isSuccess
-      ? entity.value!.amountDueCents(now, lateFee)
+      ? entity.value!.amountDueCents(now, lateFee, onTimeDiscountCents)
       : payment.expectedValueCents;
     const daysLate = entity.isSuccess ? entity.value!.daysLate(now) : 0;
     // Status efetivo (regra do financeiro): pendente vencido conta
@@ -360,6 +368,7 @@ export class PortalService {
         : status === "overdue"
           ? "Atrasado"
           : "Em aberto";
+    const isSettlementCharge = payment.kind === "acerto-rescisao";
     return {
       id: payment.id,
       month: payment.month,
@@ -372,6 +381,13 @@ export class PortalService {
       status,
       statusLabel,
       daysLate,
+      onTimeDiscountCents:
+        !isSettlementCharge && status === "pending"
+          ? Math.min(onTimeDiscountCents, payment.expectedValueCents)
+          : 0,
+      discountCents: payment.discountCents ?? 0,
+      isSettlementCharge,
+      label: payment.label ?? (isSettlementCharge ? "Acerto de rescisão" : null),
     };
   }
 
@@ -384,9 +400,13 @@ export class PortalService {
     // Multa conforme a configuração do dono (financeSettings):
     // percentual ou fixo; sem configuração, o padrão histórico.
     const lateFee = await this.lateFeeReader.findLateFeeConfig(student.userId);
+    const pricing = this.pricingReader
+      ? await this.pricingReader.findPricingSettings(student.userId)
+      : null;
+    const onTimeDiscountCents = pricing?.onTimeDiscountCents ?? 0;
     const paymentsRaw = await this.repo.findPaymentsByStudentId(studentId);
     const payments = this.validPayments(student, paymentsRaw)
-      .map((p) => this.toPaymentView(p, lateFee))
+      .map((p) => this.toPaymentView(p, lateFee, onTimeDiscountCents))
       .sort((a, b) => (a.year - b.year) || (a.month - b.month));
 
     const totals = payments.reduce(
@@ -470,6 +490,9 @@ export class PortalService {
     amountLabel: string;
     paidAtDate: string;
     dueDate: string;
+    expectedValueCents: number;
+    discountCents: number;
+    isSettlementCharge: boolean;
   }> {
     const student = await this.requireStudentAccess(context, studentId);
     const payments = this.validPayments(
@@ -481,15 +504,21 @@ export class PortalService {
       throw new AppError("Recibo não encontrado.", 404);
     }
     const amountCents = payment.paidValueCents ?? payment.expectedValueCents;
+    const isSettlementCharge = payment.kind === "acerto-rescisao";
     return {
       studentName: student.name,
       guardianName: student.guardianName,
       schoolName: student.schoolName,
-      competenceLabel: monthLabel(payment.month, payment.year),
+      competenceLabel: isSettlementCharge
+        ? "Acerto de rescisão"
+        : monthLabel(payment.month, payment.year),
       amountCents,
       amountLabel: formatCents(amountCents),
       paidAtDate: payment.paidAtDate ?? payment.dueDate,
       dueDate: payment.dueDate,
+      expectedValueCents: payment.expectedValueCents,
+      discountCents: payment.discountCents ?? 0,
+      isSettlementCharge,
     };
   }
 

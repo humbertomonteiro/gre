@@ -13,6 +13,7 @@ import { formatCents } from "../../../application/money/money";
 import { StudentProps } from "../../../types/entities/studentTypes";
 import { SchoolSettings } from "../../../types/entities/schoolSettingsTypes";
 import { MonthlyPaymentProps } from "../../../types/entities/monthlyPaymentTypes";
+import { defaultPricingSettings } from "../../../application/pricing/pricing";
 
 /**
  * Construtores dos documentos imprimíveis: os textos refletem os
@@ -85,6 +86,7 @@ function ctx(partial: Partial<DocumentContext> = {}): DocumentContext {
     school,
     payments: [],
     lateFeeRule: { kind: "percent", percent: 2 },
+    pricing: defaultPricingSettings("dono-1"),
     today: TODAY,
     ...partial,
   };
@@ -483,5 +485,124 @@ describe("rescisão", () => {
     const text = sectionsText(doc);
     expect(text).toContain("1 de dezembro de 2026");
     expect(text).toContain("Solicitação do responsável");
+  });
+});
+
+describe("tabelas de preços nos documentos", () => {
+  const planStudent: StudentProps = {
+    ...student,
+    supportStartDate: "2027-01-05",
+    contractStartDate: "2027-01-05",
+    contractDurationMonths: 7,
+    monthlyPaymentCents: 14000,
+    educationLevel: "Educação Infantil",
+    pricingPlan: {
+      semesterName: "1º semestre",
+      level: "Educação Infantil",
+      months: 7,
+      tableMonthlyCents: 14000,
+      chargedMonthlyCents: 14000,
+      fromTable: true,
+      tiers: [
+        { months: 1, monthlyCents: 20000 },
+        { months: 2, monthlyCents: 19000 },
+        { months: 3, monthlyCents: 18000 },
+        { months: 4, monthlyCents: 17000 },
+        { months: 5, monthlyCents: 16000 },
+        { months: 6, monthlyCents: 15000 },
+        { months: 7, monthlyCents: 14000 },
+      ],
+    },
+  };
+
+  it("contrato inclui o plano contratado, a tabela e as cláusulas editáveis", () => {
+    const doc = buildDocument("contrato", ctx({ student: planStudent }));
+    const text = sectionsText(doc);
+    expect(text).toContain("Plano contratado");
+    expect(text).toContain("Educação Infantil");
+    expect(text).toContain("1º semestre");
+    expect(text).toContain("R$ 140,00");
+    expect(text).toContain("R$ 120,00"); // com desconto de pontualidade
+    expect(text).toContain("Regras comerciais");
+    expect(text).toContain("desconto de pontualidade");
+    expect(text).not.toContain(GAP);
+  });
+
+  it("contrato sem configuração de preços mostra lacuna nas cláusulas", () => {
+    const doc = buildDocument(
+      "contrato",
+      ctx({ student: planStudent, pricing: null })
+    );
+    expect(sectionsText(doc)).toContain(GAP);
+  });
+
+  it("matrícula mostra o plano e o nível", () => {
+    const doc = buildDocument("matricula", ctx({ student: planStudent }));
+    const text = sectionsText(doc);
+    expect(text).toContain("Educação Infantil");
+    expect(text).toContain("1º semestre");
+  });
+
+  it("rescisão antecipada mostra o demonstrativo do acerto de R$ 120", () => {
+    const doc = buildDocument(
+      "rescisao",
+      ctx({
+        student: {
+          ...planStudent,
+          contractTerminatedAt: "2027-03-20",
+        },
+        payments: [
+          payment({
+            id: "acerto-1",
+            month: 4,
+            year: 2027,
+            dueDay: 10,
+            dueDate: "2027-04-10",
+            expectedValueCents: 12000,
+            kind: "acerto-rescisao",
+            label: "Acerto de rescisão",
+            settlement: {
+              terminationDate: "2027-03-20",
+              usedMonths: 3,
+              contractedMonths: 7,
+              usedMonthlyCents: 18000,
+              chargedMonthlyCents: 14000,
+              monthlyDifferenceCents: 4000,
+            },
+          }),
+        ],
+      })
+    );
+    const text = sectionsText(doc);
+    expect(text).toContain("Recálculo do período utilizado");
+    expect(text).toContain("R$ 180,00");
+    expect(text).toContain("R$ 120,00");
+    expect(text).toContain("acerto de rescisão");
+  });
+
+  it("recibo mostra o desconto de pontualidade concedido", () => {
+    const doc = buildDocument(
+      "recibo",
+      ctx({
+        student: planStudent,
+        payments: [
+          payment({
+            id: "pag-jan",
+            month: 1,
+            year: 2027,
+            dueDate: "2027-01-10",
+            expectedValueCents: 14000,
+            status: "paid",
+            paidValueCents: 12000,
+            paidAtDate: "2027-01-09",
+            discountCents: 2000,
+          }),
+        ],
+      })
+    );
+    const text = sectionsText(doc);
+    expect(text).toContain("Desconto de pontualidade");
+    expect(text).toContain("R$ 20,00");
+    expect(text).toContain(amountInWords(12000));
   });
 });

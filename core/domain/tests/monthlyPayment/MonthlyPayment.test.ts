@@ -257,3 +257,60 @@ describe("MonthlyPayment Entity", () => {
     });
   });
 });
+
+describe("desconto de pontualidade e acerto de rescisão", () => {
+  const lateFee = { mode: "fixed" as const, fixedCents: 2000, percentBps: 200 };
+
+  it("amountDueCents aplica o desconto enquanto em dia e some após o vencimento", () => {
+    const payment = makePayment({ expectedValueCents: 14000 });
+    const beforeDue = new Date(Date.UTC(2026, 2, 9, 12));
+    const onDue = new Date(Date.UTC(2026, 2, 10, 12));
+    const afterDue = new Date(Date.UTC(2026, 2, 11, 12));
+    expect(payment.amountDueCents(beforeDue, lateFee, 2000)).toBe(12000);
+    expect(payment.amountDueCents(onDue, lateFee, 2000)).toBe(12000);
+    // Um dia depois: sem desconto, com multa.
+    expect(payment.amountDueCents(afterDue, lateFee, 2000)).toBeGreaterThan(
+      14000
+    );
+  });
+
+  it("acerto de rescisão não tem desconto de pontualidade nem lembrete automático", () => {
+    const charge = makePayment({
+      expectedValueCents: 12000,
+      kind: "acerto-rescisao",
+      label: "Acerto de rescisão",
+      settlement: {
+        terminationDate: "2026-02-20",
+        usedMonths: 3,
+        contractedMonths: 7,
+        usedMonthlyCents: 18000,
+        chargedMonthlyCents: 14000,
+        monthlyDifferenceCents: 4000,
+      },
+    });
+    expect(charge.isSettlementCharge).toBe(true);
+    const beforeDue = new Date(Date.UTC(2026, 2, 9, 12));
+    expect(charge.amountDueCents(beforeDue, lateFee, 2000)).toBe(12000);
+    expect(charge.determineReminderType(beforeDue)).toBeNull();
+  });
+
+  it("discountCents inválido é normalizado para zero (legado tolerante)", () => {
+    const result = MonthlyPayment.create({
+      id: "p9",
+      studentId: "s1",
+      userId: "user-1",
+      month: 3,
+      year: 2026,
+      dueDay: 10,
+      dueDate: "2026-03-10",
+      expectedValueCents: 20000,
+      status: "paid",
+      paidValueCents: 18000,
+      paidAtDate: "2026-03-09",
+      discountCents: -100,
+      createdAt: new Date(),
+    });
+    expect(result.isSuccess).toBe(true);
+    expect(result.value!.discountCents).toBe(0);
+  });
+});

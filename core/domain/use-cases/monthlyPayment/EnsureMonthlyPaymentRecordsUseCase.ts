@@ -30,7 +30,10 @@ export class EnsureMonthlyPaymentRecordsUseCase {
       const eligibleIds = new Set(eligible.map((s) => s.id));
 
       const existing = await this.repo.findByUserAndMonth(userId, month, year);
-      const validExisting = existing.filter((p) => eligibleIds.has(p.studentId));
+      // Cobranças de acerto não contam como a mensalidade do mês.
+      const validExisting = existing.filter(
+        (p) => eligibleIds.has(p.studentId) && !p.isSettlementCharge
+      );
       const existingStudentIds = new Set(validExisting.map((p) => p.studentId));
 
       const created: MonthlyPayment[] = [];

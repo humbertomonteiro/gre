@@ -464,15 +464,50 @@ describe("contrato do aluno", () => {
     );
   });
 
-  it("duração, status ou datas de contrato inválidos são negados", async () => {
+  it("duração qualquer de 1 a 24 meses é aceita; fora da faixa, negada", async () => {
     const db = ownerDb();
-    await assertFails(
-      setDoc(doc(db, "students", "aluno-c1"), {
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-7meses"), {
         userId: OWNER,
-        monthlyPaymentCents: 20000,
-        contractDurationMonths: 3,
+        monthlyPaymentCents: 14000,
+        contractDurationMonths: 7,
+        educationLevel: "Educação Infantil",
+        pricingPlan: {
+          semesterName: "1º semestre",
+          level: "Educação Infantil",
+          months: 7,
+          tableMonthlyCents: 14000,
+          chargedMonthlyCents: 14000,
+          fromTable: true,
+          tiers: [{ months: 7, monthlyCents: 14000 }],
+        },
       })
     );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-c0"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        contractDurationMonths: 25,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-c00"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        contractDurationMonths: 0,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-c01"), {
+        userId: OWNER,
+        monthlyPaymentCents: 20000,
+        pricingPlan: { semesterName: "1º semestre" },
+      })
+    );
+  });
+
+  it("status ou datas de contrato inválidos são negados", async () => {
+    const db = ownerDb();
     await assertFails(
       setDoc(doc(db, "students", "aluno-c2"), {
         userId: OWNER,
@@ -492,6 +527,123 @@ describe("contrato do aluno", () => {
         userId: OWNER,
         monthlyPaymentCents: 20000,
         contractRenewals: "muitas",
+      })
+    );
+  });
+});
+
+describe("desconto de pontualidade e acerto de rescisão", () => {
+  const paymentBase = {
+    userId: OWNER,
+    studentId: "aluno-1",
+    month: 1,
+    year: 2027,
+    dueDay: 10,
+    dueDate: "2027-01-10",
+    expectedValueCents: 14000,
+    status: "pending",
+  };
+
+  it("pagamento com desconto válido é aceito; desconto negativo é negado", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "monthlyPayments", "pag-desconto"), {
+        ...paymentBase,
+        status: "paid",
+        paidValueCents: 12000,
+        paidAtDate: "2027-01-09",
+        discountCents: 2000,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "pag-desconto-neg"), {
+        ...paymentBase,
+        discountCents: -100,
+      })
+    );
+  });
+
+  it("acerto de rescisão válido é aceito; kind desconhecido é negado", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "monthlyPayments", "pag-acerto"), {
+        ...paymentBase,
+        month: 4,
+        dueDate: "2027-04-10",
+        expectedValueCents: 12000,
+        kind: "acerto-rescisao",
+        label: "Acerto de rescisão",
+        settlement: {
+          terminationDate: "2027-03-20",
+          usedMonths: 3,
+          contractedMonths: 7,
+          usedMonthlyCents: 18000,
+          chargedMonthlyCents: 14000,
+          monthlyDifferenceCents: 4000,
+        },
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "pag-kind"), {
+        ...paymentBase,
+        kind: "outro",
+      })
+    );
+  });
+});
+
+describe("pricingSettings/{uid}", () => {
+  const validPricing = {
+    userId: OWNER,
+    onTimeDiscountCents: 2000,
+    semesters: [
+      {
+        name: "1º semestre",
+        startMonth: 1,
+        endMonth: 7,
+        levels: [
+          {
+            name: "Educação Infantil",
+            tiers: [{ months: 7, monthlyCents: 14000 }],
+          },
+        ],
+      },
+    ],
+    contractClauses: [{ title: "Regras comerciais", body: "Texto." }],
+  };
+
+  it("dono grava e lê as próprias tabelas", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "pricingSettings", OWNER), validPricing)
+    );
+    await assertSucceeds(getDoc(doc(db, "pricingSettings", OWNER)));
+  });
+
+  it("outro usuário não lê nem grava; listagem é negada", async () => {
+    const db = otherDb();
+    await assertFails(getDoc(doc(db, "pricingSettings", OWNER)));
+    await assertFails(
+      setDoc(doc(db, "pricingSettings", OWNER), {
+        ...validPricing,
+        userId: OTHER,
+      })
+    );
+    await assertFails(getDocs(collection(ownerDb(), "pricingSettings")));
+  });
+
+  it("desconto negativo ou userId divergente são negados", async () => {
+    const db = ownerDb();
+    await assertFails(
+      setDoc(doc(db, "pricingSettings", OWNER), {
+        ...validPricing,
+        onTimeDiscountCents: -1,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "pricingSettings", OWNER), {
+        ...validPricing,
+        userId: OTHER,
       })
     );
   });

@@ -30,6 +30,8 @@ import {
   buildMonthView,
   buildNotificationViews,
 } from "./monthlyPaymentView";
+import { usePricingSettings } from "./PricingSettingsContext";
+import { grantedOnTimeDiscount } from "@/core/application/pricing/pricing";
 
 export type { StudentPaymentView } from "./monthlyPaymentView";
 
@@ -73,6 +75,8 @@ interface MonthlyPaymentContextType {
 
   // multa por atraso configurada pelo dono
   lateFeeConfig: LateFeeConfig;
+  // desconto de pontualidade configurado (tabelas de preços)
+  onTimeDiscountCents: number;
   updateLateFeeConfig: (
     config: LateFeeConfig
   ) => Promise<{ error?: string }>;
@@ -86,6 +90,8 @@ const NOT_STARTED_ERROR =
 export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   const { user } = useUser();
   const { students } = useStudent();
+  const { settings: pricingSettings } = usePricingSettings();
+  const onTimeDiscountCents = pricingSettings.onTimeDiscountCents;
 
   const [now] = useState(() => new Date());
   const [todayParts] = useState(() => parseCivilDate(todayCivil(now))!);
@@ -169,15 +175,31 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
 
   // ── visão do mês navegado: só alunos que já haviam começado ──────────────
   const { views: monthView, notStartedStudents } = useMemo(
-    () => buildMonthView(students, records, viewMonth, viewYear, now, lateFeeConfig),
-    [students, records, viewMonth, viewYear, now, lateFeeConfig]
+    () =>
+      buildMonthView(
+        students,
+        records,
+        viewMonth,
+        viewYear,
+        now,
+        lateFeeConfig,
+        onTimeDiscountCents
+      ),
+    [students, records, viewMonth, viewYear, now, lateFeeConfig, onTimeDiscountCents]
 
   );
 
   // ── notificações reais (qualquer mês, a partir do início) ────────────────
   const { overdueItems, pendingTodayItems } = useMemo(
-    () => buildNotificationViews(students, allRecords, now, lateFeeConfig),
-    [students, allRecords, now, lateFeeConfig]
+    () =>
+      buildNotificationViews(
+        students,
+        allRecords,
+        now,
+        lateFeeConfig,
+        onTimeDiscountCents
+      ),
+    [students, allRecords, now, lateFeeConfig, onTimeDiscountCents]
   );
 
   // ── configuração da multa por atraso ─────────────────────────────────────
@@ -236,7 +258,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
   // ── ações ────────────────────────────────────────────────────────────────
   const upsertLocal = useCallback((payment: MonthlyPayment) => {
     setRecords((prev) => {
-      const filtered = prev.filter((r) => r.studentId !== payment.studentId);
+      const filtered = prev.filter((r) => r.id !== payment.id);
       return [...filtered, payment];
     });
     setAllRecords((prev) => {
@@ -262,13 +284,29 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
       };
     }
 
-    const existingRecord = records.find((r) => r.studentId === student.id);
+    const existingRecord =
+      records.find((r) => r.studentId === student.id && !r.isSettlementCharge) ??
+      null;
+    const dueDate =
+      existingRecord?.dueDate ?? student.dueDateInMonth(viewMonth, viewYear)!;
+    const expectedValueCents =
+      existingRecord?.expectedValueCents ?? student.monthlyPaymentCents;
+    // Desconto de pontualidade: pagamento até o vencimento concede
+    // o desconto configurado (registrado no pagamento).
+    const discountCents = grantedOnTimeDiscount(
+      expectedValueCents,
+      paidValueCents,
+      dueDate,
+      paidAtDate,
+      onTimeDiscountCents
+    );
 
     const props: MonthlyPaymentProps = existingRecord
       ? {
           ...existingRecord.toDTO(),
           paidValueCents,
           paidAtDate,
+          discountCents,
           notes: notes ?? existingRecord.notes,
           status: "paid",
           updatedAt: new Date(),
@@ -280,10 +318,11 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
           month: viewMonth,
           year: viewYear,
           dueDay: student.paymentDay,
-          dueDate: student.dueDateInMonth(viewMonth, viewYear)!,
-          expectedValueCents: student.monthlyPaymentCents,
+          dueDate,
+          expectedValueCents,
           paidValueCents,
           paidAtDate,
+          discountCents,
           notes,
           status: "paid",
           createdAt: new Date(),
@@ -306,8 +345,34 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     paymentId: string,
     input: UpdatePaymentInput
   ): Promise<{ error?: string }> => {
+    // Desconto de pontualidade acompanha o pagamento: pago até o
+    // vencimento concede; desfazer o pagamento zera o desconto.
+    const record =
+      records.find((r) => r.id === paymentId) ??
+      allRecords.find((r) => r.id === paymentId);
+    let effectiveInput = input;
+    if (record && input.status === "paid") {
+      const paidValueCents = input.paidValueCents ?? record.paidValueCents ?? 0;
+      const paidAtDate = input.paidAtDate ?? record.paidAtDate;
+      effectiveInput = {
+        ...input,
+        discountCents:
+          paidAtDate && !record.isSettlementCharge
+            ? grantedOnTimeDiscount(
+                record.expectedValueCents,
+                paidValueCents,
+                record.dueDate,
+                paidAtDate,
+                onTimeDiscountCents
+              )
+            : 0,
+      };
+    } else if (input.status && input.status !== "paid") {
+      effectiveInput = { ...input, discountCents: 0 };
+    }
+
     const uc = makeUpdateMonthlyPaymentUseCase();
-    const result = await uc.execute(paymentId, input);
+    const result = await uc.execute(paymentId, effectiveInput);
 
     if (!result.isSuccess) {
       return {
@@ -319,7 +384,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     const applyLocal = (prev: MonthlyPayment[]) =>
       prev.map((r) => {
         if (r.id !== paymentId) return r;
-        const updated = r.update(input);
+        const updated = r.update(effectiveInput);
         return updated.isSuccess && updated.value ? updated.value : r;
       });
     setRecords(applyLocal);
@@ -393,6 +458,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
         overdueItems,
         pendingTodayItems,
         lateFeeConfig,
+        onTimeDiscountCents,
         updateLateFeeConfig,
       }}
     >

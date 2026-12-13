@@ -164,7 +164,8 @@ class FakePortalRepository implements PortalRepository {
 function makeService(
   repo: FakePortalRepository,
   secret: string | null = SECRET,
-  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG
+  lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
+  onTimeDiscountCents = 0
 ) {
   const sent: Array<{ to: string; text: string }> = [];
   const emailProvider: EmailProvider = {
@@ -176,8 +177,16 @@ function makeService(
   const lateFeeReader: LateFeeConfigReader = {
     findLateFeeConfig: async () => lateFee,
   };
+  const pricingReader = {
+    findPricingSettings: async (userId: string) => ({
+      userId,
+      semesters: [],
+      onTimeDiscountCents,
+      contractClauses: [],
+    }),
+  };
   return {
-    service: new PortalService(repo, emailProvider, secret, lateFeeReader, () => NOW),
+    service: new PortalService(repo, emailProvider, secret, lateFeeReader, pricingReader, () => NOW),
     sent,
   };
 }
@@ -250,11 +259,12 @@ describe("PortalService — pedido de link", () => {
 describe("PortalService — sessão e acesso", () => {
   async function login(
     lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
-    mutate?: (repo: FakePortalRepository) => void
+    mutate?: (repo: FakePortalRepository) => void,
+    onTimeDiscountCents = 0
   ) {
     const repo = new FakePortalRepository();
     mutate?.(repo);
-    const { service, sent } = makeService(repo, SECRET, lateFee);
+    const { service, sent } = makeService(repo, SECRET, lateFee, onTimeDiscountCents);
     await service.setEnabled("professor-1", "aluno-1", true);
     await service.requestLink("mae@exemplo.com", "1.2.3.4", "https://gre.exemplo");
     const token = extractToken(sent[0].text);
@@ -295,6 +305,80 @@ describe("PortalService — sessão e acesso", () => {
     const overdue = detail.payments.find((p) => p.id === "pag-2");
     expect(overdue?.statusLabel).toBe("Atrasado");
     expect(overdue?.amountDueCents).toBe(16000);
+  });
+
+  it("mensalidade em dia mostra o valor com desconto de pontualidade", async () => {
+    const { service, context } = await login(
+      DEFAULT_LATE_FEE_CONFIG,
+      (repo) => {
+        repo.payments.push({
+          id: "pag-3",
+          studentId: "aluno-1",
+          userId: "professor-1",
+          month: 1,
+          year: 2027,
+          dueDay: 10,
+          dueDate: "2027-01-10",
+          expectedValueCents: 14000,
+          status: "pending",
+        });
+      },
+      2000
+    );
+    const detail = await service.getStudentDetail(context, "aluno-1");
+    const jan = detail.payments.find((p) => p.id === "pag-3");
+    expect(jan?.onTimeDiscountCents).toBe(2000);
+    expect(jan?.amountDueCents).toBe(12000);
+    expect(jan?.isSettlementCharge).toBe(false);
+  });
+
+  it("acerto de rescisão aparece no portal mesmo fora do período do contrato", async () => {
+    const { service, context } = await login(
+      DEFAULT_LATE_FEE_CONFIG,
+      (repo) => {
+        repo.payments.push({
+          id: "acerto-1",
+          studentId: "aluno-1",
+          userId: "professor-1",
+          month: 1,
+          year: 2027,
+          dueDay: 10,
+          dueDate: "2027-01-10",
+          expectedValueCents: 12000,
+          status: "pending",
+          kind: "acerto-rescisao",
+          label: "Acerto de rescisão",
+        });
+      },
+      2000
+    );
+    const detail = await service.getStudentDetail(context, "aluno-1");
+    const charge = detail.payments.find((p) => p.id === "acerto-1");
+    expect(charge?.isSettlementCharge).toBe(true);
+    expect(charge?.label).toBe("Acerto de rescisão");
+    // Sem desconto de pontualidade no acerto.
+    expect(charge?.onTimeDiscountCents).toBe(0);
+    expect(charge?.amountDueCents).toBe(12000);
+  });
+
+  it("recibo traz o desconto de pontualidade concedido", async () => {
+    const { service, context } = await login(
+      DEFAULT_LATE_FEE_CONFIG,
+      (repo) => {
+        const dec = repo.payments.find((p) => p.id === "pag-1");
+        if (dec) {
+          dec.expectedValueCents = 14000;
+          dec.paidValueCents = 12000;
+          dec.discountCents = 2000;
+        }
+      },
+      2000
+    );
+    const receipt = await service.getReceipt(context, "aluno-1", "pag-1");
+    expect(receipt.discountCents).toBe(2000);
+    expect(receipt.expectedValueCents).toBe(14000);
+    expect(receipt.amountCents).toBe(12000);
+    expect(receipt.isSettlementCharge).toBe(false);
   });
 
   it("multa percentual configurada vale no portal (2% → R$ 124,80)", async () => {

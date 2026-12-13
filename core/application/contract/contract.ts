@@ -10,7 +10,7 @@
  * mensalidade é por competência mensal).
  *
  * Convenções:
- * - `contractDurationMonths`: 6, 12 ou `null` (indefinido).
+ * - `contractDurationMonths`: inteiro de 1 a 24 meses ou `null` (indefinido).
  * - `contractEndDate` = início + duração − 1 dia (null se
  *   indefinido). É o campo autoritativo do término: renovações o
  *   estendem.
@@ -37,14 +37,17 @@ import {
   todayCivil,
 } from "../dates/civilDate";
 
-export type ContractDurationMonths = 6 | 12 | null;
+export type ContractDurationMonths = number | null;
+
+export const MIN_CONTRACT_MONTHS = 1;
+export const MAX_CONTRACT_MONTHS = 24;
 
 export type ContractStatus = "vigente" | "vencido" | "rescindido";
 
 export interface ContractRenewal {
   /** Data civil em que a renovação foi registrada. */
   renewedAt: CivilDate;
-  /** Período acrescentado (6, 12 ou null = tornou-se indefinido). */
+  /** Período acrescentado (1–24 meses ou null = tornou-se indefinido). */
   durationMonths: ContractDurationMonths;
   /** Término anterior à renovação (null = era indefinido). */
   previousEndDate: CivilDate | null;
@@ -76,16 +79,21 @@ export interface ContractInfo {
   needsAttention: boolean;
 }
 
-export const CONTRACT_DURATIONS: ContractDurationMonths[] = [6, 12, null];
-
 export function isContractDuration(value: unknown): value is ContractDurationMonths {
-  return value === 6 || value === 12 || value === null;
+  return (
+    value === null ||
+    (typeof value === "number" &&
+      Number.isSafeInteger(value) &&
+      value >= MIN_CONTRACT_MONTHS &&
+      value <= MAX_CONTRACT_MONTHS)
+  );
 }
 
 export function contractDurationLabel(duration: ContractDurationMonths): string {
-  if (duration === 6) return "6 meses";
+  if (duration === null) return "Indefinido";
+  if (duration === 1) return "1 mês";
   if (duration === 12) return "1 ano";
-  return "Indefinido";
+  return `${duration} meses`;
 }
 
 /** Término de um contrato: início + duração − 1 dia (null se indefinido). */

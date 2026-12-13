@@ -43,7 +43,7 @@ describe("Student — contrato", () => {
   it("rejeita duração de contrato inválida", () => {
     const result = Student.create(
       makeProps({
-        contractDurationMonths: 3 as StudentProps["contractDurationMonths"],
+        contractDurationMonths: 25 as StudentProps["contractDurationMonths"],
       })
     );
     expect(result.isSuccess).toBe(false);

@@ -36,7 +36,16 @@ import {
   validateStudentForm,
 } from "@/app/lib/fieldErrors";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
-import { parseMoneyInput } from "@/core/application/money/money";
+import {
+  formatCentsInput,
+  parseMoneyInput,
+} from "@/core/application/money/money";
+import { usePricingSettings } from "@/app/contexts/PricingSettingsContext";
+import PricingPlanFields, {
+  parseDurationValue,
+  planSuggestion,
+} from "@/app/components/PricingPlanFields";
+import { buildPricingPlan } from "@/core/application/pricing/pricing";
 import { todayCivil } from "@/core/application/dates/civilDate";
 
 export default function NewStudentPage() {
@@ -46,6 +55,7 @@ export default function NewStudentPage() {
   const { addStudent } = useStudent();
   const { classes, loadError: classesLoadError, refresh: refreshClasses } =
     useClasse();
+  const { settings: pricingSettings } = usePricingSettings();
 
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -63,6 +73,7 @@ export default function NewStudentPage() {
     paymentDay: "1",
     supportStartDate: todayCivil(),
     contractDurationMonths: "indefinido",
+    educationLevel: "",
     contractStartDate: todayCivil(),
     address: "",
     cognitiveDifficulty: "",
@@ -80,6 +91,27 @@ export default function NewStudentPage() {
       delete next[field];
       return next;
     });
+  };
+
+  // Ao escolher nível + duração, a mensalidade da tabela é
+  // aplicada automaticamente; o campo continua editável.
+  const applyPlanSuggestion = (
+    level: string,
+    durationValue: string,
+    startDate: string
+  ) => {
+    const suggestion = planSuggestion(
+      pricingSettings,
+      startDate,
+      level,
+      durationValue
+    );
+    if (suggestion) {
+      setFormData((prev) => ({
+        ...prev,
+        monthlyPayment: formatCentsInput(suggestion.monthlyCents),
+      }));
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -141,12 +173,21 @@ export default function NewStudentPage() {
         monthlyPaymentCents,
         paymentDay: Number.parseInt(formData.paymentDay),
         supportStartDate: formData.supportStartDate,
-        contractDurationMonths:
-          formData.contractDurationMonths === "6"
-            ? 6
-            : formData.contractDurationMonths === "12"
-              ? 12
-              : null,
+        contractDurationMonths: parseDurationValue(
+          formData.contractDurationMonths
+        ),
+        educationLevel: formData.educationLevel || null,
+        pricingPlan: (() => {
+          const suggestion = planSuggestion(
+            pricingSettings,
+            formData.contractStartDate || formData.supportStartDate,
+            formData.educationLevel,
+            formData.contractDurationMonths
+          );
+          return suggestion && monthlyPaymentCents > 0
+            ? buildPricingPlan(suggestion, monthlyPaymentCents)
+            : null;
+        })(),
         contractStartDate: formData.contractStartDate || formData.supportStartDate,
         address: formData.address || null,
         cognitiveDifficulty: formData.cognitiveDifficulty || null,
@@ -601,25 +642,39 @@ export default function NewStudentPage() {
                 </FormField>
               </div>
 
-              {/* Contrato */}
-              <FormField
-                name="contractDurationMonths"
-                label="Duração do Contrato"
-                hint="A cobrança mensal só existe dentro do período do contrato."
-              >
-                <select
-                  value={formData.contractDurationMonths}
-                  onChange={(e) =>
-                    handleChange("contractDurationMonths", e.target.value)
-                  }
-                  className={inputClassName()}
-                  disabled={isLoading}
-                >
-                  <option value="6">6 meses</option>
-                  <option value="12">1 ano</option>
-                  <option value="indefinido">Indefinido</option>
-                </select>
-              </FormField>
+              {/* Contrato e plano de preços */}
+              <PricingPlanFields
+                settings={pricingSettings}
+                level={formData.educationLevel}
+                onLevelChange={(level) => {
+                  handleChange("educationLevel", level);
+                  applyPlanSuggestion(
+                    level,
+                    formData.contractDurationMonths,
+                    formData.contractStartDate || formData.supportStartDate
+                  );
+                }}
+                durationValue={formData.contractDurationMonths}
+                onDurationChange={(value) => {
+                  handleChange("contractDurationMonths", value);
+                  applyPlanSuggestion(
+                    formData.educationLevel,
+                    value,
+                    formData.contractStartDate || formData.supportStartDate
+                  );
+                }}
+                contractStartDate={
+                  formData.contractStartDate || formData.supportStartDate
+                }
+                monthlyCents={parseMoneyInput(formData.monthlyPayment)}
+                onApplySuggestion={(suggestion) =>
+                  handleChange(
+                    "monthlyPayment",
+                    formatCentsInput(suggestion.monthlyCents)
+                  )
+                }
+                disabled={isLoading}
+              />
 
               <FormField
                 name="contractStartDate"
@@ -633,9 +688,14 @@ export default function NewStudentPage() {
                   <input
                     type="date"
                     value={formData.contractStartDate}
-                    onChange={(e) =>
-                      handleChange("contractStartDate", e.target.value)
-                    }
+                    onChange={(e) => {
+                      handleChange("contractStartDate", e.target.value);
+                      applyPlanSuggestion(
+                        formData.educationLevel,
+                        formData.contractDurationMonths,
+                        e.target.value
+                      );
+                    }}
                     className={inputWithIconClassName()}
                     disabled={isLoading}
                   />

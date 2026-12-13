@@ -36,6 +36,7 @@ import {
   ContractDurationMonths,
 } from "../../application/contract/contract";
 import { PaymentHistory } from "../../types/entities";
+import { normalizePricingPlan } from "../../application/pricing/pricing";
 
 export class Student {
   private constructor(private readonly props: StudentProps) {}
@@ -52,7 +53,7 @@ export class Student {
         return Result.failure<Student>(
           new StudentError(
             "contractDurationMonths",
-            "A duração do contrato deve ser 6 meses, 1 ano ou indefinida."
+            "A duração do contrato deve ser de 1 a 24 meses ou indefinida."
           )
         );
       }
@@ -102,7 +103,7 @@ export class Student {
         return Result.failure<Student>(
           new StudentError(
             "contractDurationMonths",
-            "A duração do contrato deve ser 6 meses, 1 ano ou indefinida."
+            "A duração do contrato deve ser de 1 a 24 meses ou indefinida."
           )
         );
       }
@@ -239,6 +240,13 @@ export class Student {
         : {}),
     };
 
+    // Plano de preços: snapshot válido ou ausência (alunos antigos).
+    normalized.pricingPlan = normalizePricingPlan(props.pricingPlan);
+    normalized.educationLevel =
+      typeof props.educationLevel === "string" && props.educationLevel.trim()
+        ? props.educationLevel.trim().slice(0, 80)
+        : null;
+
     // Sem chaves `undefined`: o Firestore (Admin SDK) rejeita a escrita.
     for (const key of Object.keys(normalized) as Array<keyof StudentProps>) {
       if (normalized[key] === undefined) delete normalized[key];
@@ -265,6 +273,7 @@ export class Student {
       this.validateAddress();
       this.validateCognitiveDifficulty();
       this.validateContract();
+      this.validatePricingPlan();
       this.validateUserId();
 
       return Result.success<void>(undefined);
@@ -634,7 +643,7 @@ export class Student {
     )
       throw new StudentError(
         "contractDurationMonths",
-        "A duração do contrato deve ser 6 meses, 1 ano ou indefinida."
+        "A duração do contrato deve ser de 1 a 24 meses ou indefinida."
       );
 
     if (contractStartDate !== undefined && !isCivilDate(contractStartDate))
@@ -677,6 +686,28 @@ export class Student {
       throw new StudentError(
         "contractRenewals",
         "O histórico de renovações do contrato é inválido."
+      );
+  }
+
+  private validatePricingPlan(): void {
+    const { educationLevel, pricingPlan } = this.props;
+    if (
+      educationLevel !== undefined &&
+      educationLevel !== null &&
+      (typeof educationLevel !== "string" || educationLevel.length > 80)
+    )
+      throw new StudentError(
+        "educationLevel",
+        "O nível de ensino do plano é inválido."
+      );
+    if (
+      pricingPlan !== undefined &&
+      pricingPlan !== null &&
+      normalizePricingPlan(pricingPlan) === null
+    )
+      throw new StudentError(
+        "pricingPlan",
+        "O plano de preços contratado é inválido."
       );
   }
 
@@ -767,6 +798,12 @@ export class Student {
   }
   get contractRenewals() {
     return this.props.contractRenewals ?? [];
+  }
+  get educationLevel() {
+    return this.props.educationLevel ?? null;
+  }
+  get pricingPlan() {
+    return this.props.pricingPlan ?? null;
   }
 
   /** Visão completa do contrato (status derivado das datas). */

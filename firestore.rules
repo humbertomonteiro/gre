@@ -72,8 +72,30 @@ service cloud.firestore {
     function validContractFields(data) {
       return (!('contractDurationMonths' in data)
           || data.contractDurationMonths == null
-          || data.contractDurationMonths == 6
-          || data.contractDurationMonths == 12)
+          || (data.contractDurationMonths is int
+            && data.contractDurationMonths >= 1
+            && data.contractDurationMonths <= 24))
+        && (!('educationLevel' in data)
+          || data.educationLevel == null
+          || (data.educationLevel is string
+            && data.educationLevel.size() <= 80))
+        && (!('pricingPlan' in data)
+          || data.pricingPlan == null
+          || (data.pricingPlan is map
+            && data.pricingPlan.semesterName is string
+            && data.pricingPlan.semesterName.size() <= 80
+            && data.pricingPlan.level is string
+            && data.pricingPlan.level.size() <= 80
+            && data.pricingPlan.months is int
+            && data.pricingPlan.months >= 1
+            && data.pricingPlan.months <= 24
+            && data.pricingPlan.tableMonthlyCents is int
+            && data.pricingPlan.tableMonthlyCents >= 1
+            && data.pricingPlan.chargedMonthlyCents is int
+            && data.pricingPlan.chargedMonthlyCents >= 1
+            && data.pricingPlan.fromTable is bool
+            && data.pricingPlan.tiers is list
+            && data.pricingPlan.tiers.size() <= 24))
         && validCivilDate(data, 'contractStartDate')
         && (!('contractEndDate' in data)
           || data.contractEndDate == null
@@ -93,9 +115,30 @@ service cloud.firestore {
     function validMonthlyPaymentMoneyDates(data) {
       return validCents(data, 'expectedValueCents', 1)
         && validCents(data, 'paidValueCents', 0)
+        && validCents(data, 'discountCents', 0)
         && validCivilDate(data, 'dueDate')
         && validCivilDate(data, 'paidAtDate')
-        && validCivilDate(data, 'overdueSinceDate');
+        && validCivilDate(data, 'overdueSinceDate')
+        && (!('kind' in data)
+          || data.kind in ['mensalidade', 'acerto-rescisao'])
+        && (!('label' in data)
+          || (data.label is string && data.label.size() <= 80))
+        && (!('settlement' in data)
+          || (data.settlement is map
+            && data.settlement.terminationDate is string
+            && data.settlement.terminationDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+            && data.settlement.usedMonths is int
+            && data.settlement.usedMonths >= 1
+            && data.settlement.usedMonths <= 24
+            && data.settlement.contractedMonths is int
+            && data.settlement.contractedMonths >= 1
+            && data.settlement.contractedMonths <= 24
+            && data.settlement.usedMonthlyCents is int
+            && data.settlement.usedMonthlyCents >= 0
+            && data.settlement.chargedMonthlyCents is int
+            && data.settlement.chargedMonthlyCents >= 0
+            && data.settlement.monthlyDifferenceCents is int
+            && data.settlement.monthlyDifferenceCents >= 0));
     }
 
     function validTransactionMoneyDates(data) {
@@ -255,6 +298,31 @@ service cloud.firestore {
         && validCents(request.resource.data, 'lateFeeFixedCents', 0);
       allow delete: if isSignedIn() && request.auth.uid == uid;
       // Sem listagem: o app/cron busca a configuração pelo UID.
+      allow list: if false;
+    }
+
+    // Tabelas de preços e cláusulas do contrato: o id do documento
+    // é o UID. As estruturas aninhadas (semestres/níveis/faixas) são
+    // validadas quanto ao tipo e ao tamanho; os valores monetários
+    // são centavos inteiros validados também no app.
+    function validPricingSettings(data) {
+      return data.userId is string
+        && validCents(data, 'onTimeDiscountCents', 0)
+        && (!('semesters' in data)
+          || (data.semesters is list && data.semesters.size() <= 12))
+        && (!('contractClauses' in data)
+          || (data.contractClauses is list
+            && data.contractClauses.size() <= 20));
+    }
+
+    match /pricingSettings/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow create, update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && validPricingSettings(request.resource.data);
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+      // Sem listagem: o app busca a configuração pelo UID.
       allow list: if false;
     }
 
