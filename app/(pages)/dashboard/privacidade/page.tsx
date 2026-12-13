@@ -26,6 +26,7 @@ import { FirebaseMonthlyPaymentRepository } from "@/core/infra/firebase/reposito
 import { FirebaseUserRepository } from "@/core/infra/firebase/repositories/FirebaseUserRepository";
 import { FirebaseSchoolSettingsRepository } from "@/core/infra/firebase/repositories/FirebaseSchoolSettingsRepository";
 import { FirebasePricingSettingsRepository } from "@/core/infra/firebase/repositories/FirebasePricingSettingsRepository";
+import { FirebaseFinanceSettingsRepository } from "@/core/infra/firebase/repositories/FirebaseFinanceSettingsRepository";
 import { makeAuthProvider } from "@/core/main/factories/auth/makeAuthProvider";
 import { downloadJson } from "@/app/lib/downloadJson";
 import FormField, { inputClassName } from "@/app/components/ui/FormField";
@@ -68,11 +69,12 @@ export default function PrivacidadeContaPage() {
       const noteRepo = new FirebaseNoteRepository();
       const paymentRepo = new FirebaseMonthlyPaymentRepository();
 
-      const [profile, schoolSettings, pricingSettings, allStudents, classes, transactions, payments] =
+      const [profile, schoolSettings, pricingSettings, financeSettings, allStudents, classes, transactions, payments] =
         await Promise.all([
           new FirebaseUserRepository().findByUid(user.id),
           new FirebaseSchoolSettingsRepository().get(user.id),
           new FirebasePricingSettingsRepository().get(user.id),
+          new FirebaseFinanceSettingsRepository().findFinanceSettings(user.id),
           studentRepo.findByUserId(user.id),
           new FirebaseClassRepository().findByUserId(user.id),
           new FirebaseTransactionRepository().findByUserId(user.id),
@@ -87,6 +89,7 @@ export default function PrivacidadeContaPage() {
         profile: profile.toDTO(),
         schoolSettings,
         pricingSettings,
+        financeSettings,
         students: allStudents.map((s) => s.toDTO()),
         classes: classes.map((c) => c.toDTO()),
         transactions: transactions.map((t) => t.toDTO()),

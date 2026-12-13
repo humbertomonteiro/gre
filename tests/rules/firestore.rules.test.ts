@@ -293,6 +293,29 @@ describe("financeSettings/{uid}", () => {
     await assertFails(getDocs(collection(ownerDb(), "financeSettings")));
   });
 
+  it("regra de cancelamento válida é aceita; fora do formato é negada", async () => {
+    const db = ownerDb();
+    const ref = doc(db, "financeSettings", OWNER);
+
+    await assertSucceeds(
+      setDoc(ref, {
+        ...validFinance,
+        cancellationMode: "percentual-restante",
+        cancellationPercentBps: 1000,
+        cancellationFixedCents: 10000,
+      })
+    );
+    await assertFails(
+      setDoc(ref, { ...validFinance, cancellationMode: "multa" })
+    );
+    await assertFails(
+      setDoc(ref, { ...validFinance, cancellationPercentBps: 10001 })
+    );
+    await assertFails(
+      setDoc(ref, { ...validFinance, cancellationFixedCents: -1 })
+    );
+  });
+
   it("multa fora do formato é negada (modo, percentual e centavos)", async () => {
     const db = ownerDb();
     const ref = doc(db, "financeSettings", OWNER);
@@ -603,6 +626,96 @@ describe("desconto de pontualidade e acerto de rescisão", () => {
       setDoc(doc(db, "monthlyPayments", "pag-kind"), {
         ...paymentBase,
         kind: "outro",
+      })
+    );
+  });
+
+  it("forma de pagamento e demonstrativo da taxa são validados", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "monthlyPayments", "pag-metodo"), {
+        ...paymentBase,
+        status: "paid",
+        paidValueCents: 14000,
+        paidAtDate: "2027-01-10",
+        paymentMethod: "pix",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "pag-metodo-invalido"), {
+        ...paymentBase,
+        paymentMethod: "cheque",
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(db, "monthlyPayments", "pag-taxa-percentual"), {
+        ...paymentBase,
+        month: 4,
+        dueDate: "2027-04-10",
+        expectedValueCents: 5600,
+        kind: "acerto-rescisao",
+        label: "Taxa de cancelamento",
+        settlement: {
+          terminationDate: "2027-03-20",
+          usedMonths: 3,
+          contractedMonths: 7,
+          usedMonthlyCents: 0,
+          chargedMonthlyCents: 14000,
+          monthlyDifferenceCents: 0,
+          rule: "percentual-restante",
+          amountCents: 5600,
+          remainingMonths: 4,
+          remainingValueCents: 56000,
+          percentBps: 1000,
+        },
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "pag-taxa-regra-invalida"), {
+        ...paymentBase,
+        kind: "acerto-rescisao",
+        settlement: {
+          terminationDate: "2027-03-20",
+          usedMonths: 3,
+          contractedMonths: 7,
+          usedMonthlyCents: 0,
+          chargedMonthlyCents: 14000,
+          monthlyDifferenceCents: 0,
+          rule: "juros",
+        },
+      })
+    );
+  });
+
+  it("demonstrativo da taxa no aluno é validado", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-rescindido"), {
+        userId: OWNER,
+        monthlyPaymentCents: 14000,
+        contractTerminatedAt: "2027-03-20",
+        contractTerminationFee: {
+          rule: "percentual-restante",
+          amountCents: 5600,
+          earlyTermination: true,
+          usedMonths: 3,
+          contractedMonths: 7,
+          remainingMonths: 4,
+          remainingValueCents: 56000,
+          chargedMonthlyCents: 14000,
+          usedMonthlyCents: null,
+          monthlyDifferenceCents: null,
+          fixedCents: null,
+          percentBps: 1000,
+          manualCents: null,
+        },
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-rescindido-invalido"), {
+        userId: OWNER,
+        monthlyPaymentCents: 14000,
+        contractTerminationFee: { rule: "juros", amountCents: 100 },
       })
     );
   });

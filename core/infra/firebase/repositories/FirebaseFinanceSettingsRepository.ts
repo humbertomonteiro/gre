@@ -1,9 +1,12 @@
 import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { db } from "../config";
 import {
+  CancellationFeeConfig,
+  FinanceSettings,
   LateFeeConfig,
   LateFeeConfigReader,
-  lateFeeConfigToDoc,
+  financeSettingsToDoc,
+  normalizeFinanceSettings,
   normalizeLateFeeConfig,
 } from "@/core/application/finance/financeSettings";
 
@@ -20,17 +23,53 @@ export class FirebaseFinanceSettingsRepository implements LateFeeConfigReader {
     return normalizeLateFeeConfig(snap.exists() ? snap.data() : null);
   }
 
-  async saveLateFeeConfig(
+  /** Configurações completas (multa + regra de cancelamento). */
+  async findFinanceSettings(userId: string): Promise<FinanceSettings> {
+    const snap = await getDoc(doc(db, COLLECTION, userId));
+    return normalizeFinanceSettings(
+      snap.exists() ? snap.data() : null,
+      userId
+    );
+  }
+
+  /**
+   * Grava as configurações completas num único documento (as
+   * regras exigem os campos da multa sempre presentes, então
+   * multa e cancelamento são salvos juntos).
+   */
+  async saveFinanceSettings(
     userId: string,
-    config: LateFeeConfig
+    settings: Pick<FinanceSettings, "lateFee" | "cancellation">
   ): Promise<void> {
     await setDoc(
       doc(db, COLLECTION, userId),
       {
-        ...lateFeeConfigToDoc(userId, config),
+        ...financeSettingsToDoc(userId, settings),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
+  }
+
+  async saveLateFeeConfig(
+    userId: string,
+    config: LateFeeConfig
+  ): Promise<void> {
+    const current = await this.findFinanceSettings(userId);
+    await this.saveFinanceSettings(userId, {
+      lateFee: config,
+      cancellation: current.cancellation,
+    });
+  }
+
+  async saveCancellationFeeConfig(
+    userId: string,
+    config: CancellationFeeConfig
+  ): Promise<void> {
+    const current = await this.findFinanceSettings(userId);
+    await this.saveFinanceSettings(userId, {
+      lateFee: current.lateFee,
+      cancellation: config,
+    });
   }
 }

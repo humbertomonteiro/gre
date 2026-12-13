@@ -23,6 +23,7 @@ export type StudentErrorFild =
   | "contractStartDate"
   | "contractEndDate"
   | "contractTerminatedAt"
+  | "contractTerminationFee"
   | "contractRenewals"
   | "educationLevel"
   | "pricingPlan"

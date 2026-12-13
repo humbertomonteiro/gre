@@ -109,7 +109,18 @@ service cloud.firestore {
           || data.contractStatus in ['vigente', 'vencido', 'rescindido'])
         && (!('contractRenewals' in data)
           || (data.contractRenewals is list
-            && data.contractRenewals.size() <= 50));
+            && data.contractRenewals.size() <= 50))
+        && (!('contractTerminationFee' in data)
+          || data.contractTerminationFee == null
+          || (data.contractTerminationFee is map
+            && data.contractTerminationFee.rule in ['tabela', 'fixa', 'percentual-restante', 'sem-taxa', 'manual']
+            && data.contractTerminationFee.amountCents is int
+            && data.contractTerminationFee.amountCents >= 0
+            && data.contractTerminationFee.usedMonths is int
+            && data.contractTerminationFee.usedMonths >= 0
+            && data.contractTerminationFee.usedMonths <= 24
+            && data.contractTerminationFee.chargedMonthlyCents is int
+            && data.contractTerminationFee.chargedMonthlyCents >= 0));
     }
 
     function validMonthlyPaymentMoneyDates(data) {
@@ -123,22 +134,43 @@ service cloud.firestore {
           || data.kind in ['mensalidade', 'acerto-rescisao'])
         && (!('label' in data)
           || (data.label is string && data.label.size() <= 80))
+        && (!('paymentMethod' in data)
+          || data.paymentMethod in ['pix', 'dinheiro', 'transferencia', 'cartao', 'outro'])
         && (!('settlement' in data)
           || (data.settlement is map
             && data.settlement.terminationDate is string
             && data.settlement.terminationDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
             && data.settlement.usedMonths is int
-            && data.settlement.usedMonths >= 1
+            && data.settlement.usedMonths >= 0
             && data.settlement.usedMonths <= 24
             && data.settlement.contractedMonths is int
-            && data.settlement.contractedMonths >= 1
+            && data.settlement.contractedMonths >= 0
             && data.settlement.contractedMonths <= 24
             && data.settlement.usedMonthlyCents is int
             && data.settlement.usedMonthlyCents >= 0
             && data.settlement.chargedMonthlyCents is int
             && data.settlement.chargedMonthlyCents >= 0
             && data.settlement.monthlyDifferenceCents is int
-            && data.settlement.monthlyDifferenceCents >= 0));
+            && data.settlement.monthlyDifferenceCents >= 0
+            && (!('rule' in data.settlement)
+              || data.settlement.rule in ['tabela', 'fixa', 'percentual-restante', 'sem-taxa', 'manual'])
+            && (!('amountCents' in data.settlement)
+              || (data.settlement.amountCents is int
+                && data.settlement.amountCents >= 0))
+            && (!('remainingMonths' in data.settlement)
+              || (data.settlement.remainingMonths is int
+                && data.settlement.remainingMonths >= 0
+                && data.settlement.remainingMonths <= 24))
+            && (!('remainingValueCents' in data.settlement)
+              || (data.settlement.remainingValueCents is int
+                && data.settlement.remainingValueCents >= 0))
+            && (!('percentBps' in data.settlement)
+              || (data.settlement.percentBps is int
+                && data.settlement.percentBps >= 0
+                && data.settlement.percentBps <= 10000))
+            && (!('fixedCents' in data.settlement)
+              || (data.settlement.fixedCents is int
+                && data.settlement.fixedCents >= 0))));
     }
 
     function validTransactionMoneyDates(data) {
@@ -295,7 +327,14 @@ service cloud.firestore {
         && request.resource.data.lateFeePercentBps is int
         && request.resource.data.lateFeePercentBps >= 0
         && request.resource.data.lateFeePercentBps <= 10000
-        && validCents(request.resource.data, 'lateFeeFixedCents', 0);
+        && validCents(request.resource.data, 'lateFeeFixedCents', 0)
+        && (!('cancellationMode' in request.resource.data)
+          || request.resource.data.cancellationMode in ['tabela', 'fixa', 'percentual-restante', 'sem-taxa'])
+        && validCents(request.resource.data, 'cancellationFixedCents', 0)
+        && (!('cancellationPercentBps' in request.resource.data)
+          || (request.resource.data.cancellationPercentBps is int
+            && request.resource.data.cancellationPercentBps >= 0
+            && request.resource.data.cancellationPercentBps <= 10000));
       allow delete: if isSignedIn() && request.auth.uid == uid;
       // Sem listagem: o app/cron busca a configuração pelo UID.
       allow list: if false;

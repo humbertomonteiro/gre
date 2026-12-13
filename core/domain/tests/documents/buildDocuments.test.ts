@@ -611,6 +611,118 @@ describe("tabelas de preços nos documentos", () => {
     expect(text).toContain("acerto de rescisão");
   });
 
+  it("rescisão com percentual registra a regra e o demonstrativo no termo", () => {
+    const doc = buildDocument(
+      "rescisao",
+      ctx({
+        student: {
+          ...planStudent,
+          contractTerminatedAt: "2027-03-20",
+          contractTerminationFee: {
+            rule: "percentual-restante",
+            amountCents: 5600,
+            earlyTermination: true,
+            usedMonths: 3,
+            contractedMonths: 7,
+            remainingMonths: 4,
+            remainingValueCents: 56000,
+            chargedMonthlyCents: 14000,
+            usedMonthlyCents: null,
+            monthlyDifferenceCents: null,
+            fixedCents: null,
+            percentBps: 1000,
+            manualCents: null,
+          },
+        },
+        payments: [
+          payment({
+            id: "taxa-1",
+            month: 4,
+            year: 2027,
+            dueDay: 10,
+            dueDate: "2027-04-10",
+            expectedValueCents: 5600,
+            kind: "acerto-rescisao",
+            label: "Taxa de cancelamento",
+            settlement: {
+              terminationDate: "2027-03-20",
+              usedMonths: 3,
+              contractedMonths: 7,
+              usedMonthlyCents: 0,
+              chargedMonthlyCents: 14000,
+              monthlyDifferenceCents: 0,
+              rule: "percentual-restante",
+              amountCents: 5600,
+              remainingMonths: 4,
+              remainingValueCents: 56000,
+              percentBps: 1000,
+            },
+          }),
+        ],
+      })
+    );
+    const text = sectionsText(doc);
+    expect(text).toContain("Percentual sobre o valor restante do contrato");
+    expect(text).toContain("R$ 560,00");
+    expect(text).toContain("10%");
+    expect(text).toContain("R$ 56,00");
+    expect(text).toContain("Vencimento da taxa");
+  });
+
+  it("rescisão sem taxa declara que nenhum valor é devido", () => {
+    const doc = buildDocument(
+      "rescisao",
+      ctx({
+        student: {
+          ...planStudent,
+          contractTerminatedAt: "2027-03-20",
+          contractTerminationFee: {
+            rule: "sem-taxa",
+            amountCents: 0,
+            earlyTermination: true,
+            usedMonths: 3,
+            contractedMonths: 7,
+            remainingMonths: 4,
+            remainingValueCents: 56000,
+            chargedMonthlyCents: 14000,
+            usedMonthlyCents: null,
+            monthlyDifferenceCents: null,
+            fixedCents: null,
+            percentBps: null,
+            manualCents: null,
+          },
+        },
+        payments: [],
+      })
+    );
+    const text = sectionsText(doc);
+    expect(text).toContain("Sem taxa de cancelamento");
+    expect(text).toContain("nenhum valor é devido");
+  });
+
+  it("recibo mostra a forma de pagamento registrada", () => {
+    const doc = buildDocument(
+      "recibo",
+      ctx({
+        student: planStudent,
+        payments: [
+          payment({
+            id: "pag-fev",
+            month: 2,
+            year: 2027,
+            dueDate: "2027-02-10",
+            expectedValueCents: 14000,
+            status: "paid",
+            paidValueCents: 14000,
+            paidAtDate: "2027-02-10",
+            paymentMethod: "transferencia",
+          }),
+        ],
+      })
+    );
+    expect(sectionsText(doc)).toContain("Transferência");
+  });
+
   it("recibo mostra o desconto de pontualidade concedido", () => {
     const doc = buildDocument(
       "recibo",

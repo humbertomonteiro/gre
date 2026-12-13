@@ -189,10 +189,12 @@ export default function PortalDocumentosPage() {
               O desconto de pontualidade de{" "}
               {formatCents(contract.pricingPlan.onTimeDiscountCents)} é
               concedido aos pagamentos realizados até a data de
-              vencimento. No cancelamento antecipado, o período
-              efetivamente utilizado é recalculado conforme esta
-              tabela, e a diferença apurada é cobrada como acerto de
-              rescisão, nos termos do contrato assinado.
+              vencimento. No cancelamento antecipado, aplica-se a
+              regra de cancelamento do contrato assinado — recálculo
+              do período utilizado conforme esta tabela, taxa fixa,
+              percentual sobre o valor restante ou a regra nele
+              registrada — e o valor apurado é cobrado como taxa de
+              cancelamento, demonstrado no termo de rescisão.
             </p>
           </>
         )}

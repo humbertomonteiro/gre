@@ -11,11 +11,23 @@ import {
   Users,
   X,
   Pencil,
+  Search,
 } from "lucide-react";
 import { useMonthlyPayment, StudentPaymentView } from "@/app/contexts/MonthlyPaymentContext";
 import { useStudent } from "@/app/contexts/StudentsContext";
+import { useClasse } from "@/app/contexts/ClassesContext";
+import FinanceDetailModal from "@/app/components/finance/FinanceDetailModal";
+import {
+  FinanceSort,
+  FinanceStatusFilter,
+  NO_CLASS_FILTER,
+  filterFinanceViews,
+  financeStatusCounts,
+  summarizeFinanceMonth,
+} from "@/app/contexts/financeListView";
+import { PAYMENT_METHOD_LABELS, PaymentMethod } from "@/core/types/entities";
 import type { Student } from "@/core/domain/entities";
-import { ComputedStatus, STATUS_CONFIG } from "@/app/components/paymentStatusConfig";
+import { STATUS_CONFIG } from "@/app/components/paymentStatusConfig";
 import Modal from "@/app/components/ui/Modal";
 import FormField, { inputClassName, inputWithIconClassName } from "@/app/components/ui/FormField";
 import SubmitButton from "@/app/components/ui/SubmitButton";
@@ -47,12 +59,15 @@ import {
 } from "@/core/application/whatsapp/whatsappLink";
 import Link from "next/link";
 import {
+  CancellationFeeConfig,
+  CancellationFeeMode,
   LateFeeConfig,
   LateFeeMode,
   bpsToPercent,
   lateFeePerMonthCents,
   percentToBps,
 } from "@/core/application/finance/financeSettings";
+import { CANCELLATION_RULE_LABELS } from "@/core/application/finance/cancellationFee";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -124,9 +139,14 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
         ? amountDueCents
         : expectedValueCents;
   const [paidValue, setPaidValue] = useState(
-    formatCentsInput(payment?.paidValueCents ?? discountedFor(paidAt))
+    formatCentsInput(
+      payment?.paidValueCents ? payment.paidValueCents : discountedFor(paidAt)
+    )
   );
   const [paidValueTouched, setPaidValueTouched] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">(
+    payment?.paymentMethod ?? ""
+  );
   const [notes, setNotes] = useState(payment?.notes ?? "");
   const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -165,11 +185,18 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
       result = await updatePayment(payment.id, {
         paidValueCents,
         paidAtDate: paidAt,
+        paymentMethod: paymentMethod || undefined,
         notes: notes || undefined,
         status: "paid",
       });
     } else {
-      result = await registerPayment(student, paidValueCents, paidAt, notes || undefined);
+      result = await registerPayment(
+        student,
+        paidValueCents,
+        paidAt,
+        notes || undefined,
+        paymentMethod || undefined
+      );
     }
 
     setIsLoading(false);
@@ -185,6 +212,13 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
   const diffCents =
     parsedPaidCents === null ? 0 : parsedPaidCents - expectedValueCents;
   const hasDiff = parsedPaidCents !== null && diffCents !== 0;
+  // Valor devido para a data informada (com desconto em dia ou
+  // multa em atraso). Pagamento parcial com saldo em aberto não
+  // é suportado pelo modelo atual (um registro por cobrança):
+  // salvar um valor menor quita a cobrança por esse valor.
+  const dueForDateCents = discountedFor(paidAt);
+  const isPartial =
+    parsedPaidCents !== null && parsedPaidCents < dueForDateCents;
 
   return (
     <Modal titleId="payment-modal-title" onClose={onClose}>
@@ -307,6 +341,43 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             />
           </FormField>
 
+          {isPartial && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              <p className="text-xs font-medium text-amber-800">
+                Valor menor que o devido ({currency(dueForDateCents)}).
+                Pagamento parcial com saldo em aberto ainda não é
+                suportado: ao confirmar, a cobrança será marcada como
+                paga por {currency(parsedPaidCents ?? 0)}. Para manter
+                o restante em aberto, registre o valor total quando
+                ele for pago.
+              </p>
+            </div>
+          )}
+
+          {/* Forma de pagamento */}
+          <FormField name="paymentMethod" label="Forma de pagamento (opcional)">
+            <select
+              value={paymentMethod}
+              onChange={(e) =>
+                setPaymentMethod(e.target.value as PaymentMethod | "")
+              }
+              className={inputClassName(false, "text-gray-700")}
+              disabled={isLoading}
+            >
+              <option value="">Não informar</option>
+              {(
+                Object.entries(PAYMENT_METHOD_LABELS) as [
+                  PaymentMethod,
+                  string,
+                ][]
+              ).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </FormField>
+
           {/* Observação */}
           <FormField name="notes" label="Observação">
             <textarea
@@ -362,7 +433,7 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             loadingLabel="Salvando…"
             className="flex-1"
           >
-            Salvar
+            {isEdit ? "Salvar" : "Confirmar pagamento"}
           </SubmitButton>
         </div>
       </form>
@@ -549,20 +620,260 @@ function LateFeeModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+// ─── modal da taxa de cancelamento ───────────────────────────────────────────
+
+function cancellationSummary(config: CancellationFeeConfig): string {
+  switch (config.mode) {
+    case "tabela":
+      return "recálculo pela tabela do contrato";
+    case "fixa":
+      return `taxa fixa de ${currency(config.fixedCents)}`;
+    case "percentual-restante":
+      return `${bpsToPercent(config.percentBps).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% do valor restante do contrato`;
+    case "sem-taxa":
+      return "sem taxa";
+  }
+}
+
+function CancellationFeeModal({ onClose }: { onClose: () => void }) {
+  const toast = useToast();
+  const { cancellationFeeConfig, updateCancellationFeeConfig } =
+    useMonthlyPayment();
+  const [mode, setMode] = useState<CancellationFeeMode>(
+    cancellationFeeConfig.mode
+  );
+  const [fixedInput, setFixedInput] = useState(
+    formatCentsInput(cancellationFeeConfig.fixedCents)
+  );
+  const [percentInput, setPercentInput] = useState(
+    bpsToPercent(cancellationFeeConfig.percentBps).toLocaleString("pt-BR", {
+      maximumFractionDigits: 2,
+    })
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const parsedFixed = parseMoneyInput(fixedInput);
+  const parsedPercent = Number(
+    percentInput.replace(/\./g, "").replace(",", ".")
+  );
+
+  // Exemplo: contrato de 7 meses a R$ 140, rescindido com 3 meses
+  // usados (restam 4 × R$ 140 = R$ 560).
+  const exampleRemainingCents = 4 * 14000;
+  const exampleFeeCents =
+    mode === "fixa"
+      ? (parsedFixed ?? 0)
+      : mode === "percentual-restante" && Number.isFinite(parsedPercent)
+        ? Math.round((exampleRemainingCents * percentToBps(parsedPercent)) / 10000)
+        : mode === "tabela"
+          ? 12000
+          : 0;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mode === "fixa" && (parsedFixed === null || parsedFixed < 0)) {
+      setError("Informe um valor fixo válido (ex.: 100,00).");
+      return;
+    }
+    if (
+      mode === "percentual-restante" &&
+      (!Number.isFinite(parsedPercent) ||
+        parsedPercent < 0 ||
+        parsedPercent > 100)
+    ) {
+      setError("Informe um percentual entre 0 e 100 (ex.: 10).");
+      return;
+    }
+    setError(null);
+    setIsSaving(true);
+    const result = await updateCancellationFeeConfig({
+      mode,
+      fixedCents: parsedFixed ?? cancellationFeeConfig.fixedCents,
+      percentBps: Number.isFinite(parsedPercent)
+        ? percentToBps(parsedPercent)
+        : cancellationFeeConfig.percentBps,
+    });
+    setIsSaving(false);
+    if (result.error) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success("Regra de cancelamento atualizada.");
+    onClose();
+  };
+
+  const MODES: { value: CancellationFeeMode; hint: string }[] = [
+    {
+      value: "tabela",
+      hint: "Recalcula o período utilizado pela tabela do plano e cobra a diferença.",
+    },
+    {
+      value: "fixa",
+      hint: "Um valor fixo cobrado no cancelamento antecipado.",
+    },
+    {
+      value: "percentual-restante",
+      hint: "Percentual sobre os meses restantes do contrato × mensalidade.",
+    },
+    { value: "sem-taxa", hint: "O cancelamento não gera taxa." },
+  ];
+
+  return (
+    <Modal titleId="cancellation-fee-modal-title" onClose={onClose}>
+      <div className="flex items-center justify-between p-6 border-b border-slate-100">
+        <div>
+          <h2
+            id="cancellation-fee-modal-title"
+            className="text-base font-bold text-slate-800"
+          >
+            Taxa de cancelamento
+          </h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Regra padrão para rescisão antecipada do contrato
+          </p>
+        </div>
+        <button
+          onClick={onClose}
+          aria-label="Fechar"
+          className="flex items-center justify-center min-w-11 min-h-11 hover:bg-slate-100 rounded-lg transition-colors"
+        >
+          <X className="w-5 h-5 text-slate-500" aria-hidden="true" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="flex flex-col" noValidate>
+        <div className="p-6 space-y-5">
+          <p className="text-sm text-slate-600">
+            Esta é a regra padrão. Na hora de rescindir um contrato, ela
+            pode ser trocada — inclusive por um valor manual — sempre
+            com a prévia do cálculo. A taxa vira cobrança no financeiro
+            e fica registrada no termo de rescisão.
+          </p>
+
+          <fieldset className="space-y-3">
+            <legend className="text-sm font-semibold text-slate-700">
+              Regra padrão
+            </legend>
+            {MODES.map((option) => (
+              <label
+                key={option.value}
+                className="flex items-start gap-3 min-h-11 cursor-pointer"
+              >
+                <input
+                  type="radio"
+                  name="cancellation-mode"
+                  checked={mode === option.value}
+                  onChange={() => setMode(option.value)}
+                  className="w-4 h-4 mt-1 accent-blue-600"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-slate-800">
+                    {CANCELLATION_RULE_LABELS[option.value]}
+                  </span>
+                  <span className="block text-xs text-slate-500">
+                    {option.hint}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+
+          {mode === "fixa" && (
+            <FormField
+              name="cancellationFixed"
+              label="Valor fixo (R$)"
+              error={error ?? undefined}
+            >
+              <input
+                type="text"
+                inputMode="decimal"
+                value={fixedInput}
+                onChange={(e) => {
+                  setFixedInput(e.target.value);
+                  setError(null);
+                }}
+                className={inputClassName(Boolean(error), "text-slate-800 text-sm")}
+                disabled={isSaving}
+              />
+            </FormField>
+          )}
+
+          {mode === "percentual-restante" && (
+            <FormField
+              name="cancellationPercent"
+              label="Percentual sobre o valor restante (%)"
+              error={error ?? undefined}
+            >
+              <input
+                type="text"
+                inputMode="decimal"
+                value={percentInput}
+                onChange={(e) => {
+                  setPercentInput(e.target.value);
+                  setError(null);
+                }}
+                className={inputClassName(Boolean(error), "text-slate-800 text-sm")}
+                disabled={isSaving}
+              />
+            </FormField>
+          )}
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+            <p className="text-sm text-slate-600">
+              Exemplo: contrato de 7 meses a {currency(14000)}/mês,
+              rescindido com 3 meses utilizados → taxa de{" "}
+              <strong className="text-slate-800">
+                {currency(exampleFeeCents)}
+              </strong>
+              {mode === "tabela"
+                ? " (pela tabela, 3 meses custam R$ 180/mês: diferença de R$ 40 × 3)."
+                : mode === "percentual-restante"
+                  ? ` (sobre os ${currency(exampleRemainingCents)} restantes).`
+                  : "."}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex gap-3 p-6 pt-0">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSaving}
+            className="flex-1 min-h-11 py-2.5 border border-slate-500 rounded-xl text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
+          >
+            Cancelar
+          </button>
+          <SubmitButton
+            type="submit"
+            loading={isSaving}
+            loadingLabel="Salvando…"
+            className="flex-1"
+          >
+            Salvar
+          </SubmitButton>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 // ─── linha da tabela ─────────────────────────────────────────────────────────
 
 function PaymentRow({
   item,
+  className,
   month,
   year,
   onRegister,
-  onEdit,
+  onOpenDetail,
 }: {
   item: StudentPaymentView;
+  className: string | null;
   month: number;
   year: number;
   onRegister: () => void;
-  onEdit: () => void;
+  onOpenDetail: () => void;
 }) {
   const {
     student,
@@ -590,98 +901,121 @@ function PaymentRow({
           studentName: student.name,
         });
 
+  const subtitle = isSettlementCharge
+    ? (payment?.label ?? "Acerto de rescisão")
+    : className
+      ? `${student.grade} · ${className}`
+      : student.grade;
+
+  const valueLine =
+    computedStatus === "paid"
+      ? `Pago: ${currency(payment?.paidValueCents ?? expectedValueCents)}`
+      : computedStatus === "overdue"
+        ? `${currency(amountDueCents)} · ${daysLate} dia${daysLate === 1 ? "" : "s"} de atraso`
+        : computedStatus === "pending" && onTimeDiscountCents > 0
+          ? `${currency(amountDueCents)} com desconto até o vencimento`
+          : currency(expectedValueCents);
+
   return (
-    <div className="flex items-center gap-4 p-4 rounded-xl hover:bg-slate-50 transition-colors group">
-      {/* Avatar */}
-      <div className="w-9 h-9 rounded-xl bg-blue-100 flex items-center justify-center shrink-0">
-        <span className="text-xs font-bold text-blue-700" aria-hidden="true">
-          {student.name.split(" ").slice(0, 2).map((n) => n[0]).join("")}
-        </span>
+    <div className="rounded-xl hover:bg-slate-50 transition-colors">
+      <div className="flex items-start gap-3 p-4 pb-2">
+        {/* Área principal: abre o detalhe da cobrança */}
+        <button
+          type="button"
+          onClick={onOpenDetail}
+          aria-label={
+            isSettlementCharge
+              ? `Ver detalhes da taxa de cancelamento de ${student.name}`
+              : `Ver detalhes da cobrança de ${student.name}`
+          }
+          className="flex items-start gap-3 flex-1 min-w-0 min-h-11 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        >
+          <span className="w-10 h-10 rounded-xl bg-blue-100 flex items-center justify-center shrink-0">
+            <span className="text-xs font-bold text-blue-700" aria-hidden="true">
+              {student.name.split(" ").slice(0, 2).map((n) => n[0]).join("")}
+            </span>
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm font-semibold text-slate-800">
+              {student.name}
+            </span>
+            <span className="block text-xs text-slate-500">{subtitle}</span>
+            <span className="block text-xs text-slate-500 mt-0.5">
+              Vence em {formatCivilDateBR(dueDate)}
+            </span>
+          </span>
+          <span className="text-right shrink-0">
+            <span
+              className={`block text-base font-bold ${
+                computedStatus === "overdue"
+                  ? "text-red-700"
+                  : computedStatus === "paid"
+                    ? "text-green-700"
+                    : "text-slate-800"
+              }`}
+            >
+              {currency(
+                computedStatus === "paid"
+                  ? (payment?.paidValueCents ?? expectedValueCents)
+                  : amountDueCents
+              )}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold mt-1 ${cfg.bg} ${cfg.text}`}
+            >
+              {cfg.icon}
+              {cfg.label}
+            </span>
+          </span>
+        </button>
       </div>
 
-      {/* Nome + série */}
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold text-slate-800 truncate">{student.name}</p>
-        <p className="text-xs text-slate-500 truncate">
-          {isSettlementCharge ? "Acerto de rescisão" : student.grade}
+      <div className="flex items-center gap-2 px-4 pb-4">
+        <p
+          className={`flex-1 min-w-0 text-xs font-medium ${
+            computedStatus === "overdue"
+              ? "text-red-700"
+              : computedStatus === "pending" && onTimeDiscountCents > 0
+                ? "text-green-700"
+                : "text-slate-500"
+          }`}
+        >
+          {valueLine}
+          {computedStatus === "paid" && (payment?.discountCents ?? 0) > 0
+            ? ` · desconto de ${currency(payment?.discountCents ?? 0)}`
+            : ""}
         </p>
-      </div>
-
-      {/* Vencimento */}
-      <div className="hidden sm:block text-center w-20 shrink-0">
-        <p className="text-xs text-slate-500">Vencimento</p>
-        <p className="text-sm font-medium text-slate-700">
-          {formatCivilDateBR(dueDate, { day: "2-digit", month: "short" })}
-        </p>
-      </div>
-
-      {/* Valores */}
-      <div className="hidden md:block text-right w-28 shrink-0">
-        <p className="text-xs text-slate-500">Esperado</p>
-        <p className="text-sm font-medium text-slate-700">{currency(expectedValueCents)}</p>
-        {payment?.paidValueCents !== undefined && payment.paidValueCents !== expectedValueCents && (
-          <p className={`text-xs font-semibold ${payment.paidValueCents > expectedValueCents ? "text-amber-700" : "text-green-700"}`}>
-            Pago: {currency(payment.paidValueCents)}
-          </p>
-        )}
-        {computedStatus === "pending" && onTimeDiscountCents > 0 && (
-          <p className="text-xs font-semibold text-green-700">
-            {currency(amountDueCents)} com desconto até o vencimento
-          </p>
-        )}
-        {computedStatus === "paid" && (payment?.discountCents ?? 0) > 0 && (
-          <p className="text-xs font-semibold text-green-700">
-            Desconto de pontualidade: {currency(payment?.discountCents ?? 0)}
-          </p>
-        )}
-        {computedStatus === "overdue" && (
-          <p className="text-xs font-semibold text-red-700">
-            {daysLate}d atraso · {currency(amountDueCents)}
-          </p>
-        )}
-      </div>
-
-      {/* Badge status */}
-      <span
-        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${cfg.bg} ${cfg.text} shrink-0`}
-      >
-        {cfg.icon}
-        {cfg.label}
-      </span>
-
-      {/* Ações */}
-      <div className="flex items-center gap-1 shrink-0">
         <WhatsAppButton
           phone={student.phone}
           message={whatsappMessage}
           studentName={student.name}
         />
-        {computedStatus === "paid" ? (
+        {(computedStatus === "pending" || computedStatus === "overdue") && (
           <button
-            onClick={onEdit}
-            aria-label={`Editar pagamento de ${student.name}`}
-            title="Editar pagamento"
-            className="flex items-center justify-center min-w-11 min-h-11 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"
+            type="button"
+            onClick={onRegister}
+            className="inline-flex items-center gap-1.5 min-h-11 px-3 py-1.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
+          >
+            <DollarSign className="w-4 h-4" aria-hidden="true" />
+            Registrar pagamento
+          </button>
+        )}
+        {computedStatus === "paid" && (
+          <button
+            type="button"
+            onClick={onRegister}
+            className="inline-flex items-center gap-1.5 min-h-11 px-3 py-1.5 border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-100 transition-colors"
           >
             <Pencil className="w-4 h-4" aria-hidden="true" />
+            Editar
           </button>
-        ) : computedStatus === "pending" || computedStatus === "overdue" ? (
-          <button
-            onClick={onRegister}
-            className="flex items-center gap-1.5 min-h-11 px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700 transition-colors"
-          >
-            <DollarSign className="w-3.5 h-3.5" aria-hidden="true" />
-            Registrar
-          </button>
-        ) : null}
+        )}
       </div>
     </div>
   );
 }
 
 // ─── página principal ────────────────────────────────────────────────────────
-
-type FilterStatus = "all" | ComputedStatus;
 
 export default function FinancePage() {
   const {
@@ -696,6 +1030,7 @@ export default function FinancePage() {
     reload: reloadPayments,
     overdueCount,
     lateFeeConfig,
+    cancellationFeeConfig,
   } = useMonthlyPayment();
   const {
     students,
@@ -703,11 +1038,23 @@ export default function FinancePage() {
     loadError: studentsError,
     refresh: refreshStudents,
   } = useStudent();
+  const { classes } = useClasse();
 
-  const [filter, setFilter] = useState<FilterStatus>("all");
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<FinanceStatusFilter>("all");
+  const [classFilter, setClassFilter] = useState<string | null>(null);
+  const [sort, setSort] = useState<FinanceSort>("vencimento");
   const [modalItem, setModalItem] = useState<StudentPaymentView | null>(null);
+  const [detailItem, setDetailItem] = useState<StudentPaymentView | null>(null);
   const [isLateFeeOpen, setIsLateFeeOpen] = useState(false);
+  const [isCancellationOpen, setIsCancellationOpen] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
+
+  const classNameById = new Map(classes.map((c) => [c.id, c.name]));
+  const classNameFor = (item: StudentPaymentView): string | null =>
+    item.student.classId
+      ? (classNameById.get(item.student.classId) ?? null)
+      : null;
 
   const isLoading = paymentsLoading || studentsLoading;
   const loadError = paymentsError || studentsError;
@@ -731,17 +1078,12 @@ export default function FinancePage() {
   // competências dentro do período do contrato de cada aluno.
   const inContractView = monthView.filter((v) => v.inContract);
   const outsideContractView = monthView.filter((v) => !v.inContract);
-  const totalEsperado = inContractView.reduce((s, v) => s + v.expectedValueCents, 0);
-  const totalRecebido = inContractView
-    .filter((v) => v.computedStatus === "paid")
-    .reduce((s, v) => s + (v.payment?.paidValueCents ?? v.expectedValueCents), 0);
-  // Pendente em dia já considera o desconto de pontualidade.
-  const totalPendente = inContractView
-    .filter((v) => v.computedStatus === "pending")
-    .reduce((s, v) => s + v.amountDueCents, 0);
-  const totalAtrasado = inContractView
-    .filter((v) => v.computedStatus === "overdue")
-    .reduce((s, v) => s + v.amountDueCents, 0);
+  const summary = summarizeFinanceMonth(monthView);
+  const totalEsperado = summary.previstoCents;
+  const totalRecebido = summary.recebidoCents;
+  const totalPendente = summary.abertoCents;
+  const totalAtrasado = summary.atrasadoCents;
+  const totalDescontos = summary.descontosCents;
 
   // Contratos vencendo em até 30 dias ou já vencidos sem renovação.
   const contractsNeedingAttention = students.filter(
@@ -753,18 +1095,35 @@ export default function FinancePage() {
       ? Math.min(Math.round((totalRecebido / totalEsperado) * 100), 100)
       : 0;
 
-  // ── filtro ───────────────────────────────────────────────────────────────
-  const filtered =
-    filter === "all"
-      ? inContractView
-      : inContractView.filter((v) => v.computedStatus === filter);
+  // ── busca, filtros e ordenação ───────────────────────────────────────────
+  const filtered = filterFinanceViews(inContractView, {
+    query,
+    status: statusFilter,
+    classId: classFilter,
+    sort,
+  });
+  const filteredOutside = filterFinanceViews(outsideContractView, {
+    query,
+    status: "all",
+    classId: classFilter,
+    sort,
+  });
+  const counts = financeStatusCounts(monthView);
 
-  const FILTERS: { key: FilterStatus; label: string; count: number }[] = [
-    { key: "all",     label: "Todos",     count: inContractView.length },
-    { key: "paid",    label: "Pagos",     count: inContractView.filter((v) => v.computedStatus === "paid").length },
-    { key: "pending", label: "Pendentes", count: inContractView.filter((v) => v.computedStatus === "pending").length },
-    { key: "overdue", label: "Atrasados", count: inContractView.filter((v) => v.computedStatus === "overdue").length },
+  const FILTERS: { key: FinanceStatusFilter; label: string; count: number }[] = [
+    { key: "all",     label: "Todos",     count: counts.all },
+    { key: "pending", label: "Pendentes", count: counts.pending },
+    { key: "overdue", label: "Atrasados", count: counts.overdue },
+    { key: "paid",    label: "Pagos",     count: counts.paid },
+    { key: "future",  label: "Previstos", count: counts.future },
+    { key: "acerto",  label: "Taxas de cancelamento", count: counts.acerto },
   ];
+
+  const clearFilters = () => {
+    setQuery("");
+    setStatusFilter("all");
+    setClassFilter(null);
+  };
 
   return (
     <>
@@ -772,8 +1131,24 @@ export default function FinancePage() {
       {modalItem && (
         <PaymentModal item={modalItem} onClose={() => setModalItem(null)} />
       )}
+      {detailItem && (
+        <FinanceDetailModal
+          item={detailItem}
+          className={classNameFor(detailItem)}
+          month={viewMonth}
+          year={viewYear}
+          onClose={() => setDetailItem(null)}
+          onOpenPayment={() => {
+            setModalItem(detailItem);
+            setDetailItem(null);
+          }}
+        />
+      )}
       {isLateFeeOpen && (
         <LateFeeModal onClose={() => setIsLateFeeOpen(false)} />
+      )}
+      {isCancellationOpen && (
+        <CancellationFeeModal onClose={() => setIsCancellationOpen(false)} />
       )}
 
       <div className="p-6 max-w-5xl mx-auto space-y-6">
@@ -789,6 +1164,17 @@ export default function FinancePage() {
               <button
                 type="button"
                 onClick={() => setIsLateFeeOpen(true)}
+                className="inline-flex items-center gap-1 min-h-11 px-2 -my-2 text-blue-700 font-medium hover:underline"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                Alterar
+              </button>
+            </p>
+            <p className="text-sm text-slate-500 mt-1">
+              Taxa de cancelamento: {cancellationSummary(cancellationFeeConfig)}{" "}
+              <button
+                type="button"
+                onClick={() => setIsCancellationOpen(true)}
                 className="inline-flex items-center gap-1 min-h-11 px-2 -my-2 text-blue-700 font-medium hover:underline"
               >
                 <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
@@ -872,12 +1258,13 @@ export default function FinancePage() {
             )}
 
             {/* ── Cards de resumo ── */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
               {[
-                { label: "Total esperado", value: totalEsperado, color: "text-slate-800", bg: "bg-white", border: "border-slate-200" },
+                { label: "Previsto no mês", value: totalEsperado, color: "text-slate-800", bg: "bg-white", border: "border-slate-200" },
                 { label: "Recebido",       value: totalRecebido, color: "text-green-700", bg: "bg-green-50",  border: "border-green-100" },
-                { label: "Pendente",       value: totalPendente, color: "text-amber-700", bg: "bg-amber-50",  border: "border-amber-100" },
+                { label: "Em aberto",      value: totalPendente, color: "text-amber-700", bg: "bg-amber-50",  border: "border-amber-100" },
                 { label: "Atrasado",       value: totalAtrasado, color: "text-red-700",   bg: "bg-red-50",    border: "border-red-100"   },
+                { label: "Descontos concedidos", value: totalDescontos, color: "text-green-700", bg: "bg-white", border: "border-slate-200" },
               ].map((card) => (
                 <div
                   key={card.label}
@@ -937,33 +1324,94 @@ export default function FinancePage() {
 
             {/* ── Lista de alunos ── */}
             <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-              {/* Filtros */}
-              <div
-                className="flex items-center gap-1 p-4 border-b border-slate-100 overflow-x-auto"
-                role="group"
-                aria-label="Filtrar por status"
-              >
-                {FILTERS.map((f) => (
-                  <button
-                    key={f.key}
-                    onClick={() => setFilter(f.key)}
-                    aria-pressed={filter === f.key}
-                    className={`flex items-center gap-1.5 min-h-11 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                      filter === f.key
-                        ? "bg-blue-600 text-white"
-                        : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    {f.label}
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        filter === f.key ? "bg-blue-500 text-white" : "bg-slate-100 text-slate-600"
+              {/* Busca, turma e ordenação */}
+              <div className="p-4 border-b border-slate-100 space-y-3">
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="relative flex-1">
+                    <Search
+                      className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <label htmlFor="finance-search" className="sr-only">
+                      Pesquisar aluno pelo nome
+                    </label>
+                    <input
+                      id="finance-search"
+                      type="search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Pesquisar pelo nome do aluno…"
+                      className="w-full min-h-11 pl-9 pr-3 py-2.5 border border-slate-300 rounded-xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    />
+                  </div>
+                  <div className="flex gap-3">
+                    <div className="flex-1 sm:flex-none">
+                      <label htmlFor="finance-class" className="sr-only">
+                        Filtrar por turma
+                      </label>
+                      <select
+                        id="finance-class"
+                        value={classFilter ?? ""}
+                        onChange={(e) =>
+                          setClassFilter(e.target.value || null)
+                        }
+                        className="w-full sm:w-auto min-h-11 px-3 py-2.5 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      >
+                        <option value="">Todas as turmas</option>
+                        {classes.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                        <option value={NO_CLASS_FILTER}>Sem turma</option>
+                      </select>
+                    </div>
+                    <div className="flex-1 sm:flex-none">
+                      <label htmlFor="finance-sort" className="sr-only">
+                        Ordenar lista
+                      </label>
+                      <select
+                        id="finance-sort"
+                        value={sort}
+                        onChange={(e) => setSort(e.target.value as FinanceSort)}
+                        className="w-full sm:w-auto min-h-11 px-3 py-2.5 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      >
+                        <option value="vencimento">Por vencimento</option>
+                        <option value="nome">Por nome</option>
+                        <option value="valor">Maior valor</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Filtros de status */}
+                <div
+                  className="flex items-center gap-1 overflow-x-auto"
+                  role="group"
+                  aria-label="Filtrar por status"
+                >
+                  {FILTERS.map((f) => (
+                    <button
+                      key={f.key}
+                      onClick={() => setStatusFilter(f.key)}
+                      aria-pressed={statusFilter === f.key}
+                      className={`flex items-center gap-1.5 min-h-11 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                        statusFilter === f.key
+                          ? "bg-blue-600 text-white"
+                          : "text-slate-600 hover:bg-slate-100"
                       }`}
                     >
-                      {f.count}
-                    </span>
-                  </button>
-                ))}
+                      {f.label}
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                          statusFilter === f.key ? "bg-blue-500 text-white" : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {f.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Linhas */}
@@ -1004,12 +1452,20 @@ export default function FinancePage() {
               ) : filtered.length === 0 ? (
                 <div className="p-6">
                   <EmptyState
-                    icon={CheckCircle}
-                    title="Nenhum aluno nesta categoria"
-                    description="Nenhuma mensalidade corresponde ao filtro selecionado neste mês."
+                    icon={query.trim() ? Search : CheckCircle}
+                    title={
+                      query.trim()
+                        ? `Nenhum aluno encontrado para “${query.trim()}”`
+                        : "Nenhum aluno nesta categoria"
+                    }
+                    description={
+                      query.trim()
+                        ? "Confira a grafia do nome ou limpe a busca para ver todos os alunos do mês."
+                        : "Nenhuma mensalidade corresponde aos filtros selecionados neste mês."
+                    }
                     action={{
-                      label: "Mostrar todos",
-                      onClick: () => setFilter("all"),
+                      label: "Limpar busca e filtros",
+                      onClick: clearFilters,
                     }}
                   />
                 </div>
@@ -1017,19 +1473,20 @@ export default function FinancePage() {
                 <div className="divide-y divide-slate-50 px-2 py-2">
                   {filtered.map((item) => (
                     <PaymentRow
-                      key={item.student.id}
+                      key={`${item.student.id}-${item.isSettlementCharge ? "acerto" : "mensalidade"}`}
                       item={item}
+                      className={classNameFor(item)}
                       month={viewMonth}
                       year={viewYear}
                       onRegister={() => setModalItem(item)}
-                      onEdit={() => setModalItem(item)}
+                      onOpenDetail={() => setDetailItem(item)}
                     />
                   ))}
                 </div>
               )}
 
               {/* ── Fora do período do contrato ── */}
-              {!isLoading && outsideContractView.length > 0 && (
+              {!isLoading && filteredOutside.length > 0 && (
                 <div className="border-t border-slate-100 px-4 py-4">
                   <p className="text-sm font-semibold text-slate-700">
                     Fora do período do contrato
@@ -1040,14 +1497,15 @@ export default function FinancePage() {
                     do aluno para voltar a cobrar.
                   </p>
                   <div className="divide-y divide-slate-50">
-                    {outsideContractView.map((item) => (
+                    {filteredOutside.map((item) => (
                       <PaymentRow
-                        key={item.student.id}
+                        key={`${item.student.id}-${item.isSettlementCharge ? "acerto" : "mensalidade"}`}
                         item={item}
+                        className={classNameFor(item)}
                         month={viewMonth}
                         year={viewYear}
                         onRegister={() => setModalItem(item)}
-                        onEdit={() => setModalItem(item)}
+                        onOpenDetail={() => setDetailItem(item)}
                       />
                     ))}
                   </div>
