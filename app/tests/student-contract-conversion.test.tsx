@@ -101,10 +101,13 @@ jest.mock("@/app/contexts/NotesContext", () => ({
   }),
 }));
 
+// O contexto real sempre entrega as configurações padrão (nunca
+// null); o mock reflete isso para os painéis abrirem como em
+// produção.
 jest.mock("@/app/contexts/MonthlyPaymentContext", () => ({
   useMonthlyPayment: () => ({
-    lateFeeConfig: null,
-    cancellationFeeConfig: null,
+    lateFeeConfig: { mode: "fixed", percentBps: 200, fixedCents: 2000 },
+    cancellationFeeConfig: { mode: "tabela", fixedCents: 0, percentBps: 0 },
     reload: jest.fn(),
   }),
 }));
@@ -174,7 +177,13 @@ function Harness() {
 }
 
 describe("StudentDetailsCard — conversão para parcelas", () => {
+  // O jsdom não implementa scrollIntoView: o mock registra as
+  // chamadas para provar que abrir um painel rola até ele.
+  const scrollIntoViewMock = jest.fn();
+
   beforeEach(() => {
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+    scrollIntoViewMock.mockClear();
     executeMock.mockReset();
     executeMock.mockImplementation(
       async (_id: string, updates: Partial<StudentProps>) => {
@@ -258,5 +267,89 @@ describe("StudentDetailsCard — conversão para parcelas", () => {
     expect(screen.getByText("Cronograma de parcelas")).toBeTruthy();
     expect(screen.getAllByText(/Parcela 7 de 7/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/17\/08\/2027/)).toBeNull();
+  });
+
+  // Regressão (produção, 14/12/2026): o painel de conversão
+  // abria abaixo da área visível do modal no celular, sem
+  // rolagem nem foco — para o usuário, o toque "não fazia
+  // nada". Abrir qualquer ação do contrato deve rolar o painel
+  // para a tela e mover o foco para o título dele.
+  function expectPanelScrolledAndFocused(title: string) {
+    expect(scrollIntoViewMock).toHaveBeenCalledWith(
+      expect.objectContaining({ block: "start" })
+    );
+    expect(document.activeElement?.textContent).toBe(title);
+  }
+
+  it("converter rola o painel para a tela e foca o título", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("tab", { name: /Contrato/ }));
+    scrollIntoViewMock.mockClear();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Converter para parcelas do semestre/,
+      })
+    );
+
+    expectPanelScrolledAndFocused("Converter para parcelas do semestre");
+    expect(screen.getByLabelText("Semestre letivo")).toBeTruthy();
+  });
+
+  it("editar rola o painel para a tela e foca o título", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("tab", { name: /Contrato/ }));
+    scrollIntoViewMock.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: /Editar contrato/ }));
+
+    expectPanelScrolledAndFocused("Editar contrato");
+  });
+
+  it("renovar rola o painel para a tela e foca o título", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("tab", { name: /Contrato/ }));
+    scrollIntoViewMock.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Renovar$/ }));
+
+    expectPanelScrolledAndFocused("Renovar contrato");
+  });
+
+  it("rescindir rola o painel para a tela e foca o título", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("tab", { name: /Contrato/ }));
+    scrollIntoViewMock.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Rescindir$/ }));
+
+    expectPanelScrolledAndFocused("Rescindir contrato");
+  });
+
+  it("respeita prefers-reduced-motion rolando sem animação", () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    })) as typeof window.matchMedia;
+    try {
+      render(<Harness />);
+      fireEvent.click(screen.getByRole("tab", { name: /Contrato/ }));
+      scrollIntoViewMock.mockClear();
+
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Converter para parcelas do semestre/,
+        })
+      );
+
+      expect(scrollIntoViewMock).toHaveBeenCalledWith(
+        expect.objectContaining({ block: "start", behavior: "auto" })
+      );
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

@@ -179,6 +179,11 @@ export default function StudentDetailsCard({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const editFormRef = useRef<HTMLFormElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  // Painel da ação do contrato aberta (editar/converter, renovar
+  // ou rescindir) e o título dele, para rolar até o painel e
+  // mover o foco quando ele abre.
+  const contractPanelRef = useRef<HTMLDivElement>(null);
+  const contractPanelTitleRef = useRef<HTMLParagraphElement>(null);
 
   // Note form state
   const [noteContent, setNoteContent] = useState("");
@@ -276,6 +281,26 @@ export default function StudentDetailsCard({
       inline: "nearest",
     });
   }, [isOpen, isEditing, activeTab]);
+
+  // Ao abrir uma ação do contrato (converter, editar, renovar ou
+  // rescindir), o painel nasce abaixo de todo o conteúdo da aba;
+  // no celular ele ficava fora da área visível e o toque parecia
+  // não fazer nada. Rola o painel para dentro da tela e move o
+  // foco para o título dele (sem prender o usuário no painel).
+  useEffect(() => {
+    if (contractAction === "none") return;
+    const panel = contractPanelRef.current;
+    if (!panel) return;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    panel.scrollIntoView?.({
+      block: "start",
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
+    contractPanelTitleRef.current?.focus({ preventScroll: true });
+  }, [contractAction]);
 
   if (!isOpen) return null;
 
@@ -1177,6 +1202,32 @@ export default function StudentDetailsCard({
     });
   };
 
+  /**
+   * Abre um painel do contrato sem nunca falhar em silêncio: se
+   * algo lançar ao preparar o painel, o usuário vê uma mensagem
+   * amigável em vez de um clique que "não faz nada".
+   */
+  const openContractPanel = (open: () => void) => {
+    try {
+      open();
+    } catch (error) {
+      console.error("Falha ao abrir o painel do contrato", error);
+      toast.error(
+        "Não foi possível abrir esta ação do contrato. Tente novamente."
+      );
+    }
+  };
+
+  /**
+   * Semestre de reserva quando nenhum semestre configurado
+   * contém (ou sucede) a entrada: o de término mais recente,
+   * para o painel abrir com um semestre coerente selecionado.
+   */
+  const lastConfiguredSemester = () =>
+    [...pricingSettings.semesters].sort((a, b) =>
+      compareCivilDates(b.endDate, a.endDate)
+    )[0] ?? null;
+
   const openContractEdit = () => {
     setConvertingContract(false);
     setContractDuration(durationToValue(student.contractDurationMonths));
@@ -1184,11 +1235,12 @@ export default function StudentDetailsCard({
     setContractLevel(student.educationLevel ?? "");
     setContractMonthlyText(formatCentsInput(student.monthlyPaymentCents));
     if (schoolInstallments) {
-      const semester = selectedSemester(
-        pricingSettings,
-        student.contractSemester?.name ?? "",
-        student.contractStartDate
-      );
+      const semester =
+        selectedSemester(
+          pricingSettings,
+          student.contractSemester?.name ?? "",
+          student.contractStartDate
+        ) ?? lastConfiguredSemester();
       setContractSemesterName(semester?.name ?? "");
       setContractEntryKindState(student.contractEntryKind);
       const remaining = remainingInstallments(
@@ -1217,11 +1269,18 @@ export default function StudentDetailsCard({
    */
   const openConvertToInstallments = () => {
     const contract = student.contractInfo(undefined, pricingSettings);
-    const semester = selectedSemester(
-      pricingSettings,
-      student.pricingPlan?.semesterName ?? "",
-      student.contractStartDate
-    );
+    const semester =
+      selectedSemester(
+        pricingSettings,
+        student.pricingPlan?.semesterName ?? "",
+        student.contractStartDate
+      ) ?? lastConfiguredSemester();
+    if (!semester) {
+      toast.error(
+        "Configure os semestres letivos nas tabelas de preços da escola para converter este contrato."
+      );
+      return;
+    }
     const remaining = remainingInstallments(
       pricingSettings,
       semester?.name ?? "",
@@ -1262,7 +1321,9 @@ export default function StudentDetailsCard({
       const semester =
         pricingSettings.semesters.find(
           (candidate) => candidate.startDate >= start
-        ) ?? selectedSemester(pricingSettings, "", start);
+        ) ??
+        selectedSemester(pricingSettings, "", start) ??
+        lastConfiguredSemester();
       const periodStart = renewalPeriodStart(semester?.name ?? "");
       const remaining = remainingInstallments(
         pricingSettings,
@@ -2218,7 +2279,9 @@ export default function StudentDetailsCard({
                       </p>
                       <button
                         type="button"
-                        onClick={openConvertToInstallments}
+                        onClick={() =>
+                          openContractPanel(openConvertToInstallments)
+                        }
                         className="flex items-center gap-2 min-h-11 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 text-sm"
                       >
                         <Edit className="w-4 h-4" aria-hidden="true" />
@@ -2540,14 +2603,14 @@ export default function StudentDetailsCard({
                   {contractAction === "none" && (
                     <div className="flex flex-wrap gap-2">
                       <button
-                        onClick={openContractEdit}
+                        onClick={() => openContractPanel(openContractEdit)}
                         className="flex items-center gap-2 min-h-11 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
                       >
                         <Edit className="w-4 h-4" aria-hidden="true" />
                         Editar contrato
                       </button>
                       <button
-                        onClick={openRenew}
+                        onClick={() => openContractPanel(openRenew)}
                         className="flex items-center gap-2 min-h-11 px-4 py-2 border border-blue-600 text-blue-700 rounded-lg hover:bg-blue-50 text-sm"
                       >
                         <Plus className="w-4 h-4" aria-hidden="true" />
@@ -2557,7 +2620,7 @@ export default function StudentDetailsCard({
                       </button>
                       {contract.status !== "rescindido" && (
                         <button
-                          onClick={openTerminate}
+                          onClick={() => openContractPanel(openTerminate)}
                           className="flex items-center gap-2 min-h-11 px-4 py-2 border border-red-300 text-red-700 rounded-lg hover:bg-red-50 text-sm"
                         >
                           <X className="w-4 h-4" aria-hidden="true" />
@@ -2579,8 +2642,15 @@ export default function StudentDetailsCard({
                   )}
 
                   {contractAction === "edit" && (
-                    <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-4">
-                      <p className="text-sm font-medium text-slate-700">
+                    <div
+                      ref={contractPanelRef}
+                      className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-4 scroll-mt-4"
+                    >
+                      <p
+                        ref={contractPanelTitleRef}
+                        tabIndex={-1}
+                        className="text-sm font-medium text-slate-700 rounded outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      >
                         {convertingContract
                           ? "Converter para parcelas do semestre"
                           : "Editar contrato"}
@@ -2744,8 +2814,15 @@ export default function StudentDetailsCard({
                   )}
 
                   {contractAction === "renew" && (
-                    <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-4">
-                      <p className="text-sm font-medium text-slate-700">
+                    <div
+                      ref={contractPanelRef}
+                      className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-4 scroll-mt-4"
+                    >
+                      <p
+                        ref={contractPanelTitleRef}
+                        tabIndex={-1}
+                        className="text-sm font-medium text-slate-700 rounded outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      >
                         {contract.status === "rescindido"
                           ? "Reativar contrato"
                           : "Renovar contrato"}
@@ -2876,8 +2953,15 @@ export default function StudentDetailsCard({
                   )}
 
                   {contractAction === "terminate" && (
-                    <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-4">
-                      <p className="text-sm font-medium text-slate-700">
+                    <div
+                      ref={contractPanelRef}
+                      className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-4 scroll-mt-4"
+                    >
+                      <p
+                        ref={contractPanelTitleRef}
+                        tabIndex={-1}
+                        className="text-sm font-medium text-slate-700 rounded outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                      >
                         Rescindir contrato
                       </p>
                       <FormField name="terminationDate" label="Data da rescisão">
