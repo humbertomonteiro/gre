@@ -17,10 +17,21 @@ import {
 } from "@/core/application/dates/civilDate";
 import {
   contractInfoOf,
+  dueDateForInstallment,
+  installmentInfoFor,
   isContractDuration,
+  isContractEntryKind,
   isMonthInContract,
+  normalizeSemesterSnapshot,
+  periodForCompetence,
   type ContractFields,
 } from "@/core/application/contract/contract";
+import {
+  normalizePromoDiscounts,
+  promoDiscountsForCompetence,
+  promoScopeLabel,
+  promoValueLabel,
+} from "@/core/application/pricing/promotionalDiscounts";
 import type { PricingSettingsReader } from "@/core/infra/firebase-admin/repositories/AdminPricingSettingsRepository";
 import type {
   LateFeeConfig,
@@ -319,7 +330,40 @@ export class PortalService {
       contractTerminatedAt: isCivilDate(student.contractTerminatedAt ?? "")
         ? (student.contractTerminatedAt as CivilDate)
         : null,
+      contractBillingMode:
+        student.contractBillingMode === "parcelas-semestre"
+          ? "parcelas-semestre"
+          : "mensalidades",
+      contractSemester: normalizeSemesterSnapshot(student.contractSemester),
+      contractInstallments: student.contractInstallments ?? null,
+      contractEntryKind: isContractEntryKind(student.contractEntryKind)
+        ? student.contractEntryKind
+        : undefined,
+      contractRenewals: student.contractRenewals ?? [],
     };
+  }
+
+  /** Parcela e descontos promocionais de uma competência do aluno. */
+  private installmentAndPromo(
+    student: PortalStudentRecord,
+    month: number,
+    year: number,
+    grossCents: number,
+    isSettlementCharge: boolean
+  ) {
+    const fields = this.contractFields(student);
+    const installment = isSettlementCharge
+      ? null
+      : installmentInfoFor(fields, student.supportStartDate, month, year);
+    const promo = isSettlementCharge
+      ? { items: [], totalCents: 0, netCents: grossCents }
+      : promoDiscountsForCompetence(
+          normalizePromoDiscounts(student.promotionalDiscounts),
+          month,
+          year,
+          grossCents
+        );
+    return { installment, promo };
   }
 
   /**
@@ -381,24 +425,29 @@ export class PortalService {
       if (recordedKeys.has(key)) continue;
       const { year, month } = competenceFromKey(key);
       if (!isMonthInContract(fields, start, month, year)) continue;
-      const dueDate = dueDateForStudentMonth(
-        start,
-        student.paymentDay,
-        month,
-        year
-      );
+      const period =
+        info.billingMode === "parcelas-semestre"
+          ? periodForCompetence(info.periods, month, year)
+          : null;
+      const dueDate = period
+        ? dueDateForInstallment(period, student.paymentDay, month, year)
+        : dueDateForStudentMonth(start, student.paymentDay, month, year);
       if (!dueDate) continue;
-      const discount = Math.min(
-        onTimeDiscountCents,
-        student.monthlyPaymentCents
+      const { installment, promo } = this.installmentAndPromo(
+        student,
+        month,
+        year,
+        student.monthlyPaymentCents,
+        false
       );
+      const discount = Math.min(onTimeDiscountCents, promo.netCents);
       scheduled.push({
         id: `scheduled-${year}-${String(month).padStart(2, "0")}`,
         month,
         year,
         dueDate,
         expectedValueCents: student.monthlyPaymentCents,
-        amountDueCents: student.monthlyPaymentCents - discount,
+        amountDueCents: promo.netCents - discount,
         paidValueCents: null,
         paidAtDate: null,
         status: "scheduled",
@@ -406,6 +455,12 @@ export class PortalService {
         daysLate: 0,
         onTimeDiscountCents: discount,
         discountCents: 0,
+        installmentLabel: installment
+          ? `Parcela ${installment.index} de ${installment.total}`
+          : null,
+        promoDiscounts: promo.items,
+        promoDiscountCents: promo.totalCents,
+        netValueCents: promo.netCents,
         isSettlementCharge: false,
         label: null,
       });
@@ -414,10 +469,32 @@ export class PortalService {
   }
 
   private toPaymentView(
+    student: PortalStudentRecord,
     payment: Awaited<ReturnType<PortalRepository["findPaymentsByStudentId"]>>[number],
     lateFee: LateFeeConfig,
     onTimeDiscountCents = 0
   ): PortalPaymentView {
+    const isSettlementCharge = payment.kind === "acerto-rescisao";
+    const { installment, promo } = this.installmentAndPromo(
+      student,
+      payment.month,
+      payment.year,
+      payment.expectedValueCents,
+      isSettlementCharge
+    );
+    // Parcela paga: vale o demonstrativo gravado no pagamento.
+    const promoDiscounts =
+      payment.status === "paid"
+        ? (payment.promoDiscountsApplied ?? [])
+        : promo.items;
+    const promoDiscountCents =
+      payment.status === "paid"
+        ? (payment.promoDiscountCents ?? 0)
+        : promo.totalCents;
+    const netValueCents = Math.max(
+      0,
+      payment.expectedValueCents - promoDiscountCents
+    );
     const entity = MonthlyPayment.create({
       id: payment.id,
       studentId: payment.studentId,
@@ -429,7 +506,11 @@ export class PortalService {
       expectedValueCents: payment.expectedValueCents,
       paidValueCents: payment.paidValueCents,
       discountCents: payment.discountCents,
-      kind: payment.kind === "acerto-rescisao" ? "acerto-rescisao" : undefined,
+      promoDiscountCents: payment.promoDiscountCents,
+      promoDiscountsApplied: payment.promoDiscountsApplied,
+      installmentIndex: payment.installmentIndex,
+      installmentTotal: payment.installmentTotal,
+      kind: isSettlementCharge ? "acerto-rescisao" : undefined,
       label: payment.label,
       status: payment.status,
       paidAtDate: payment.paidAtDate as CivilDate | undefined,
@@ -438,7 +519,12 @@ export class PortalService {
     });
     const now = new Date(this.now());
     const amountDueCents = entity.isSuccess
-      ? entity.value!.amountDueCents(now, lateFee, onTimeDiscountCents)
+      ? entity.value!.amountDueCents(
+          now,
+          lateFee,
+          onTimeDiscountCents,
+          promoDiscountCents
+        )
       : payment.expectedValueCents;
     const daysLate = entity.isSuccess ? entity.value!.daysLate(now) : 0;
     // Status efetivo (regra do financeiro): pendente vencido conta
@@ -452,7 +538,8 @@ export class PortalService {
         : status === "overdue"
           ? "Atrasado"
           : "Em aberto";
-    const isSettlementCharge = payment.kind === "acerto-rescisao";
+    const installmentIndex = payment.installmentIndex ?? installment?.index;
+    const installmentTotal = payment.installmentTotal ?? installment?.total;
     return {
       id: payment.id,
       month: payment.month,
@@ -467,9 +554,16 @@ export class PortalService {
       daysLate,
       onTimeDiscountCents:
         !isSettlementCharge && status === "pending"
-          ? Math.min(onTimeDiscountCents, payment.expectedValueCents)
+          ? Math.min(onTimeDiscountCents, netValueCents)
           : 0,
       discountCents: payment.discountCents ?? 0,
+      installmentLabel:
+        installmentIndex && installmentTotal
+          ? `Parcela ${installmentIndex} de ${installmentTotal}`
+          : null,
+      promoDiscounts,
+      promoDiscountCents,
+      netValueCents,
       isSettlementCharge,
       label: payment.label ?? (isSettlementCharge ? "Acerto de rescisão" : null),
     };
@@ -490,7 +584,7 @@ export class PortalService {
     const onTimeDiscountCents = pricing?.onTimeDiscountCents ?? 0;
     const paymentsRaw = await this.repo.findPaymentsByStudentId(studentId);
     const recorded = this.validPayments(student, paymentsRaw).map((p) =>
-      this.toPaymentView(p, lateFee, onTimeDiscountCents)
+      this.toPaymentView(student, p, lateFee, onTimeDiscountCents)
     );
     // Cronograma: competências do contrato ainda sem registro
     // aparecem como parcelas previstas (a família da pré-matrícula
@@ -568,6 +662,23 @@ export class PortalService {
         notStarted,
         monthlyPaymentCents: student.monthlyPaymentCents,
         paymentDay: student.paymentDay,
+        isInstallments: contractInfo?.billingMode === "parcelas-semestre",
+        semester: contractInfo?.semester
+          ? {
+              name: contractInfo.semester.name,
+              startDate: contractInfo.semester.startDate,
+              endDate: contractInfo.semester.endDate,
+              note: contractInfo.semester.note ?? "",
+            }
+          : null,
+        installments: contractInfo?.installments ?? null,
+        promoDiscounts: normalizePromoDiscounts(student.promotionalDiscounts)
+          .filter((discount) => discount.active)
+          .map((discount) => ({
+            description: discount.description,
+            valueLabel: promoValueLabel(discount, formatCents),
+            scopeLabel: promoScopeLabel(discount.scope),
+          })),
         pricingPlan: student.pricingPlan
           ? {
               semesterName: student.pricingPlan.semesterName,
@@ -609,6 +720,9 @@ export class PortalService {
     dueDate: string;
     expectedValueCents: number;
     discountCents: number;
+    promoDiscounts: Array<{ description: string; amountCents: number }>;
+    promoDiscountCents: number;
+    installmentLabel: string | null;
     isSettlementCharge: boolean;
   }> {
     const student = await this.requireStudentAccess(context, studentId);
@@ -622,19 +736,37 @@ export class PortalService {
     }
     const amountCents = payment.paidValueCents ?? payment.expectedValueCents;
     const isSettlementCharge = payment.kind === "acerto-rescisao";
+    const { installment } = this.installmentAndPromo(
+      student,
+      payment.month,
+      payment.year,
+      payment.expectedValueCents,
+      isSettlementCharge
+    );
+    const installmentIndex = payment.installmentIndex ?? installment?.index;
+    const installmentTotal = payment.installmentTotal ?? installment?.total;
+    const installmentLabel =
+      installmentIndex && installmentTotal
+        ? `Parcela ${installmentIndex} de ${installmentTotal}`
+        : null;
     return {
       studentName: student.name,
       guardianName: student.guardianName,
       schoolName: student.schoolName,
       competenceLabel: isSettlementCharge
         ? (payment.label ?? "Acerto de rescisão")
-        : monthLabel(payment.month, payment.year),
+        : installmentLabel
+          ? `${installmentLabel} — ${monthLabel(payment.month, payment.year)}`
+          : monthLabel(payment.month, payment.year),
       amountCents,
       amountLabel: formatCents(amountCents),
       paidAtDate: payment.paidAtDate ?? payment.dueDate,
       dueDate: payment.dueDate,
       expectedValueCents: payment.expectedValueCents,
       discountCents: payment.discountCents ?? 0,
+      promoDiscounts: payment.promoDiscountsApplied ?? [],
+      promoDiscountCents: payment.promoDiscountCents ?? 0,
+      installmentLabel,
       isSettlementCharge,
     };
   }

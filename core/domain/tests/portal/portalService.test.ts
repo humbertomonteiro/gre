@@ -180,6 +180,7 @@ function makeService(
   const pricingReader = {
     findPricingSettings: async (userId: string) => ({
       userId,
+      billingMode: "mensalidades" as const,
       semesters: [],
       onTimeDiscountCents,
       contractClauses: [],

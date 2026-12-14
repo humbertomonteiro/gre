@@ -30,6 +30,9 @@ import {
   contractDurationLabel,
   contractInfoOf,
   contractStatusLabel,
+  dueDateForInstallment,
+  installmentInfoFor,
+  installmentsLabel,
   isMonthInContract,
 } from "../contract/contract";
 import {
@@ -44,8 +47,10 @@ import {
   CivilDate,
   addDaysCivil,
   compareCivilDates,
+  competenceFromKey,
   formatCivilDateBR,
   isMonthBeforeStart,
+  monthKeyOf,
   parseCivilDate,
 } from "../dates/civilDate";
 import { StudentProps } from "../../types/entities/studentTypes";
@@ -57,6 +62,12 @@ import {
   calculateTerminationSettlement,
   normalizePricingPlan,
 } from "../pricing/pricing";
+import {
+  normalizePromoDiscounts,
+  promoDiscountsForCompetence,
+  promoScopeLabel,
+  promoValueLabel,
+} from "../pricing/promotionalDiscounts";
 import {
   CANCELLATION_RULE_LABELS,
   TerminationFeeSnapshot,
@@ -265,17 +276,6 @@ function noonUtc(date: CivilDate): Date {
   return new Date(Date.UTC(parts.year, parts.month - 1, parts.day, 12));
 }
 
-function entityAmountDueCents(
-  payment: MonthlyPaymentProps,
-  today: CivilDate
-): number {
-  const created = MonthlyPayment.create(payment);
-  if (created.isSuccess && created.value) {
-    return created.value.amountDueCents(noonUtc(today));
-  }
-  return payment.expectedValueCents;
-}
-
 /** Meses corridos de atraso (mês do vencimento = 1); 0 se ainda não venceu. */
 function monthsLateOf(payment: MonthlyPaymentProps, today: CivilDate): number {
   if (compareCivilDates(payment.dueDate, today) >= 0) return 0;
@@ -290,16 +290,35 @@ function feeAndDue(
   ctx: DocumentContext
 ): { feeCents: number; dueCents: number } {
   const expected = payment.expectedValueCents;
+  // O desconto promocional reduz a parcela antes da multa.
+  const promo =
+    payment.kind === "acerto-rescisao"
+      ? { totalCents: 0, netCents: expected }
+      : promoDiscountsForCompetence(
+          normalizePromoDiscounts(ctx.student.promotionalDiscounts),
+          payment.month,
+          payment.year,
+          expected
+        );
   if (ctx.lateFeeRule) {
     const monthsLate = monthsLateOf(payment, ctx.today);
     const feeCents =
       monthsLate > 0
-        ? (lateFeeAmountCents(ctx.lateFeeRule, expected, monthsLate) ?? 0)
+        ? (lateFeeAmountCents(ctx.lateFeeRule, promo.netCents, monthsLate) ?? 0)
         : 0;
-    return { feeCents, dueCents: expected + feeCents };
+    return { feeCents, dueCents: promo.netCents + feeCents };
   }
-  const dueCents = entityAmountDueCents(payment, ctx.today);
-  return { feeCents: Math.max(0, dueCents - expected), dueCents };
+  const created = MonthlyPayment.create(payment);
+  const dueCents =
+    created.isSuccess && created.value
+      ? created.value.amountDueCents(
+          noonUtc(ctx.today),
+          undefined,
+          0,
+          promo.totalCents
+        )
+      : promo.netCents;
+  return { feeCents: Math.max(0, dueCents - promo.netCents), dueCents };
 }
 
 function openPaymentsTable(
@@ -311,10 +330,21 @@ function openPaymentsTable(
   const rows = open.map((payment) => {
     const { feeCents, dueCents } = feeAndDue(payment, ctx);
     totalCents += dueCents;
+    const installment =
+      payment.kind === "acerto-rescisao"
+        ? null
+        : installmentInfoFor(
+            ctx.student,
+            ctx.student.supportStartDate,
+            payment.month,
+            payment.year
+          );
     const base = [
       payment.kind === "acerto-rescisao"
         ? "Acerto de rescisão"
-        : capitalize(competenceLabel(payment.month, payment.year)),
+        : installment
+          ? `Parcela ${installment.index} de ${installment.total} — ${competenceLabel(payment.month, payment.year)}`
+          : capitalize(competenceLabel(payment.month, payment.year)),
       dateShort(payment.dueDate),
     ];
     return withFee
@@ -337,22 +367,122 @@ function openPaymentsTable(
 
 // ── Plano de preços contratado ─────────────────────────────────────────────
 
+/** Cronograma de parcelas do contrato (modo parcelas). */
+function installmentScheduleTable(
+  ctx: DocumentContext,
+  info: ContractInfo
+): DocumentTable | null {
+  if (info.billingMode !== "parcelas-semestre") return null;
+  const student = ctx.student;
+  const discounts = normalizePromoDiscounts(student.promotionalDiscounts);
+  const onTimeCents = ctx.pricing?.onTimeDiscountCents ?? 0;
+  const rows: string[][] = [];
+  for (const period of info.periods) {
+    for (
+      let key = monthKeyOf(period.startDate);
+      key <= monthKeyOf(period.endDate);
+      key++
+    ) {
+      const { year, month } = competenceFromKey(key);
+      const installment = installmentInfoFor(
+        student,
+        student.supportStartDate,
+        month,
+        year
+      );
+      const dueDate = dueDateForInstallment(
+        period,
+        student.paymentDay,
+        month,
+        year
+      );
+      const promo = promoDiscountsForCompetence(
+        discounts,
+        month,
+        year,
+        student.monthlyPaymentCents
+      );
+      const onTimeValue =
+        promo.netCents - Math.min(onTimeCents, promo.netCents);
+      rows.push([
+        installment
+          ? `Parcela ${installment.index} de ${installment.total}`
+          : capitalize(competenceLabel(month, year)),
+        dueDate ? dateShort(dueDate) : GAP,
+        formatCents(student.monthlyPaymentCents),
+        promo.totalCents > 0 ? `− ${formatCents(promo.totalCents)}` : "—",
+        formatCents(promo.netCents),
+        onTimeCents > 0 ? formatCents(onTimeValue) : GAP,
+      ]);
+    }
+  }
+  if (rows.length === 0) return null;
+  return {
+    headers: [
+      "Parcela",
+      "Vencimento",
+      "Valor",
+      "Desconto promocional",
+      "Valor líquido",
+      "Pagamento em dia",
+    ],
+    rows,
+  };
+}
+
+/** Seção com os descontos promocionais concedidos (descrição e escopo). */
+function promoDiscountsSection(ctx: DocumentContext): DocumentSection | null {
+  const discounts = normalizePromoDiscounts(
+    ctx.student.promotionalDiscounts
+  ).filter((discount) => discount.active);
+  if (discounts.length === 0) return null;
+  return {
+    heading: "Descontos concedidos",
+    paragraphs: [
+      "Os descontos abaixo foram concedidos sobre as parcelas indicadas e reduzem o valor de cada parcela antes do desconto de pontualidade.",
+    ],
+    fields: discounts.map((discount) => ({
+      label: discount.description,
+      value: `${promoValueLabel(discount, formatCents)} · ${promoScopeLabel(discount.scope)}`,
+    })),
+  };
+}
+
 /** Seção com o plano de preços contratado (tabela) do aluno. */
 function pricingPlanSection(ctx: DocumentContext): DocumentSection | null {
   const plan = normalizePricingPlan(ctx.student.pricingPlan);
   if (!plan) return null;
+  const info = infoOf(ctx);
+  const isInstallments = info.billingMode === "parcelas-semestre";
   const discountCents = ctx.pricing?.onTimeDiscountCents;
   const withDiscount =
     discountCents !== undefined && discountCents > 0
       ? plan.chargedMonthlyCents - Math.min(discountCents, plan.chargedMonthlyCents)
       : null;
+  const semester = info.semester;
   return {
     heading: "Plano contratado",
     fields: [
       { label: "Semestre", value: plan.semesterName },
+      ...(isInstallments && semester
+        ? [
+            {
+              label: "Calendário letivo",
+              value: `Aulas de ${dateShort(semester.startDate)} a ${dateShort(semester.endDate)}${semester.note ? ` — ${semester.note}` : ""}`,
+            },
+          ]
+        : []),
       { label: "Nível", value: plan.level },
-      { label: "Duração do plano", value: `${plan.months} ${plan.months === 1 ? "mês" : "meses"}` },
-      { label: "Mensalidade do plano", value: formatCents(plan.chargedMonthlyCents) },
+      {
+        label: isInstallments ? "Parcelas do plano" : "Duração do plano",
+        value: isInstallments
+          ? installmentsLabel(plan.months)
+          : `${plan.months} ${plan.months === 1 ? "mês" : "meses"}`,
+      },
+      {
+        label: isInstallments ? "Valor da parcela" : "Mensalidade do plano",
+        value: formatCents(plan.chargedMonthlyCents),
+      },
       ...(withDiscount !== null
         ? [
             {
@@ -366,12 +496,14 @@ function pricingPlanSection(ctx: DocumentContext): DocumentSection | null {
         : [
             {
               label: "Observação",
-              value: `Mensalidade ajustada em relação à tabela (${formatCents(plan.tableMonthlyCents)}).`,
+              value: `${isInstallments ? "Parcela" : "Mensalidade"} ajustada em relação à tabela (${formatCents(plan.tableMonthlyCents)}).`,
             },
           ]),
     ],
     table: {
-      headers: ["Duração", "Mensalidade", "Pagamento em dia"],
+      headers: isInstallments
+        ? ["Parcelas", "Valor da parcela", "Pagamento em dia"]
+        : ["Duração", "Mensalidade", "Pagamento em dia"],
       // A faixa contratada é destacada para a família enxergar o
       // plano escolhido — e para o recálculo da rescisão ser
       // explicado a partir desta mesma tabela.
@@ -380,8 +512,10 @@ function pricingPlanSection(ctx: DocumentContext): DocumentSection | null {
       ),
       rows: plan.tiers.map((tierRow) => [
         tierRow.months === plan.months
-          ? `${tierRow.months} ${tierRow.months === 1 ? "mês" : "meses"} (contratado)`
-          : `${tierRow.months} ${tierRow.months === 1 ? "mês" : "meses"}`,
+          ? `${isInstallments ? installmentsLabel(tierRow.months) : `${tierRow.months} ${tierRow.months === 1 ? "mês" : "meses"}`} (contratado)`
+          : isInstallments
+            ? installmentsLabel(tierRow.months)
+            : `${tierRow.months} ${tierRow.months === 1 ? "mês" : "meses"}`,
         formatCents(tierRow.monthlyCents),
         discountCents !== undefined && discountCents > 0
           ? formatCents(
@@ -417,7 +551,11 @@ function contractClausesSections(ctx: DocumentContext): DocumentSection[] {
 
 function vigencyParagraph(info: ContractInfo): string {
   const sentences: string[] = [];
-  if (info.endDate) {
+  if (info.billingMode === "parcelas-semestre" && info.semester) {
+    sentences.push(
+      `O presente contrato segue o calendário letivo do ${info.semester.name}: aulas de ${dateLong(info.semester.startDate)} a ${dateLong(info.semester.endDate)}, com início em ${dateLong(info.startDate)} e término em ${dateLong(info.semester.endDate)}, cobrado em ${installmentsLabel(info.installments ?? 0)} mensais conforme o cronograma de parcelas deste contrato.${info.semester.note ? ` ${info.semester.note}` : ""}`
+    );
+  } else if (info.endDate) {
     sentences.push(
       `O presente contrato tem início em ${dateLong(info.startDate)}, duração de ${durationText(info.durationMonths)} e término previsto em ${dateLong(info.endDate)}.`
     );
@@ -477,8 +615,30 @@ function buildContrato(ctx: DocumentContext): DocumentModel {
     {
       heading: "4. Da remuneração",
       fields: [
-        { label: "Mensalidade", value: moneyAndWords(student.monthlyPaymentCents) },
-        { label: "Dia de vencimento", value: `Dia ${student.paymentDay} de cada mês` },
+        {
+          label:
+            info.billingMode === "parcelas-semestre"
+              ? "Valor da parcela"
+              : "Mensalidade",
+          value: moneyAndWords(student.monthlyPaymentCents),
+        },
+        ...(info.billingMode === "parcelas-semestre"
+          ? [
+              {
+                label: "Parcelas",
+                value: `${installmentsLabel(info.installments ?? 0)} mensais, com vencimentos conforme o cronograma de parcelas`,
+              },
+              {
+                label: "Dia de vencimento",
+                value:
+                  info.entryKind === "entrante"
+                    ? `Primeira parcela no primeiro dia de aula; as demais no dia ${student.paymentDay} de cada mês`
+                    : `Dia ${student.paymentDay} de cada mês`,
+              },
+            ]
+          : [
+              { label: "Dia de vencimento", value: `Dia ${student.paymentDay} de cada mês` },
+            ]),
         ...(ctx.pricing && ctx.pricing.onTimeDiscountCents > 0
           ? [
               {
@@ -489,11 +649,25 @@ function buildContrato(ctx: DocumentContext): DocumentModel {
           : []),
       ],
       paragraphs: [
-        "A mensalidade é devida por competência mensal, durante todo o período de vigência do contrato.",
+        info.billingMode === "parcelas-semestre"
+          ? "As parcelas são devidas mensalmente dentro do período letivo do semestre contratado, inclusive no mês final de aulas parciais, conforme o cronograma deste contrato."
+          : "A mensalidade é devida por competência mensal, durante todo o período de vigência do contrato.",
         lateFeeClause(ctx.lateFeeRule),
       ],
     },
     ...(pricingPlanSection(ctx) ? [pricingPlanSection(ctx)!] : []),
+    ...(installmentScheduleTable(ctx, info)
+      ? [
+          {
+            heading: "Cronograma de parcelas",
+            paragraphs: [
+              "As parcelas abaixo vencem nas datas indicadas. O desconto de pontualidade vale para pagamentos realizados até o vencimento de cada parcela.",
+            ],
+            table: installmentScheduleTable(ctx, info)!,
+          },
+        ]
+      : []),
+    ...(promoDiscountsSection(ctx) ? [promoDiscountsSection(ctx)!] : []),
     ...contractClausesSections(ctx),
     {
       heading: "5. Das obrigações da CONTRATADA",
@@ -582,16 +756,36 @@ function buildMatricula(ctx: DocumentContext): DocumentModel {
           value: info.endDate ? dateShort(info.endDate) : "Prazo indeterminado",
         },
         { label: "Situação do contrato", value: contractStatusLabel(info.status) },
-        { label: "Mensalidade", value: formatCents(student.monthlyPaymentCents) },
+        {
+          label:
+            info.billingMode === "parcelas-semestre"
+              ? "Valor da parcela"
+              : "Mensalidade",
+          value: formatCents(student.monthlyPaymentCents),
+        },
         { label: "Dia de vencimento", value: `Dia ${student.paymentDay} de cada mês` },
+        ...(info.billingMode === "parcelas-semestre" && info.semester
+          ? [
+              {
+                label: "Calendário letivo",
+                value: `${info.semester.name} — aulas de ${dateShort(info.semester.startDate)} a ${dateShort(info.semester.endDate)} · ${installmentsLabel(info.installments ?? 0)}`,
+              },
+            ]
+          : []),
         ...(normalizePricingPlan(student.pricingPlan)
           ? [
               {
                 label: "Plano contratado",
-                value: `${normalizePricingPlan(student.pricingPlan)!.semesterName} · ${normalizePricingPlan(student.pricingPlan)!.level} · ${normalizePricingPlan(student.pricingPlan)!.months} ${normalizePricingPlan(student.pricingPlan)!.months === 1 ? "mês" : "meses"}`,
+                value: `${normalizePricingPlan(student.pricingPlan)!.semesterName} · ${normalizePricingPlan(student.pricingPlan)!.level} · ${info.billingMode === "parcelas-semestre" ? installmentsLabel(normalizePricingPlan(student.pricingPlan)!.months) : `${normalizePricingPlan(student.pricingPlan)!.months} ${normalizePricingPlan(student.pricingPlan)!.months === 1 ? "mês" : "meses"}`}`,
               },
             ]
           : []),
+        ...normalizePromoDiscounts(student.promotionalDiscounts)
+          .filter((discount) => discount.active)
+          .map((discount) => ({
+            label: `Desconto — ${discount.description}`,
+            value: `${promoValueLabel(discount, formatCents)} · ${promoScopeLabel(discount.scope)}`,
+          })),
         ...(student.educationLevel
           ? [{ label: "Nível de ensino", value: student.educationLevel }]
           : []),
@@ -956,11 +1150,11 @@ function terminationFeeSection(
       table: {
         headers: ["Item", "Valor"],
         rows: [
-          ["Período contratado", `${settlement.contractedMonths} ${settlement.contractedMonths === 1 ? "mês" : "meses"}`],
-          ["Período utilizado", `${settlement.usedMonths} ${settlement.usedMonths === 1 ? "mês" : "meses"}`],
-          ["Mensalidade cobrada no contrato", formatCents(settlement.chargedMonthlyCents)],
-          ["Mensalidade do período utilizado (tabela)", formatCents(settlement.usedMonthlyCents)],
-          ["Diferença mensal", formatCents(settlement.monthlyDifferenceCents)],
+          ["Período contratado", info.billingMode === "parcelas-semestre" ? installmentsLabel(settlement.contractedMonths) : `${settlement.contractedMonths} ${settlement.contractedMonths === 1 ? "mês" : "meses"}`],
+          ["Período utilizado", info.billingMode === "parcelas-semestre" ? installmentsLabel(settlement.usedMonths) : `${settlement.usedMonths} ${settlement.usedMonths === 1 ? "mês" : "meses"}`],
+          [info.billingMode === "parcelas-semestre" ? "Parcela cobrada no contrato" : "Mensalidade cobrada no contrato", formatCents(settlement.chargedMonthlyCents)],
+          [info.billingMode === "parcelas-semestre" ? "Parcela do período utilizado (tabela)" : "Mensalidade do período utilizado (tabela)", formatCents(settlement.usedMonthlyCents)],
+          [info.billingMode === "parcelas-semestre" ? "Diferença por parcela" : "Diferença mensal", formatCents(settlement.monthlyDifferenceCents)],
         ],
         total: {
           label: `Acerto (${settlement.usedMonths} × ${formatCents(settlement.monthlyDifferenceCents)})`,
@@ -971,8 +1165,11 @@ function terminationFeeSection(
     };
   }
 
+  const isInstallments = info.billingMode === "parcelas-semestre";
   const monthsLabel = (months: number) =>
-    `${months} ${months === 1 ? "mês" : "meses"}`;
+    isInstallments
+      ? installmentsLabel(months)
+      : `${months} ${months === 1 ? "mês" : "meses"}`;
 
   if (fee.rule === "sem-taxa" || fee.amountCents <= 0) {
     return {
@@ -1002,16 +1199,18 @@ function terminationFeeSection(
   }
   if (fee.rule === "tabela") {
     rows.push(
-      ["Mensalidade cobrada no contrato", formatCents(fee.chargedMonthlyCents)],
+      [isInstallments ? "Parcela cobrada no contrato" : "Mensalidade cobrada no contrato", formatCents(fee.chargedMonthlyCents)],
       [
-        "Mensalidade do período utilizado (tabela)",
+        isInstallments
+          ? "Parcela do período utilizado (tabela)"
+          : "Mensalidade do período utilizado (tabela)",
         formatCents(fee.usedMonthlyCents ?? 0),
       ],
-      ["Diferença mensal", formatCents(fee.monthlyDifferenceCents ?? 0)]
+      [isInstallments ? "Diferença por parcela" : "Diferença mensal", formatCents(fee.monthlyDifferenceCents ?? 0)]
     );
   } else if (fee.rule === "percentual-restante") {
     rows.push(
-      ["Meses restantes", monthsLabel(fee.remainingMonths ?? 0)],
+      [isInstallments ? "Parcelas restantes" : "Meses restantes", monthsLabel(fee.remainingMonths ?? 0)],
       [
         "Valor restante do contrato",
         formatCents(fee.remainingValueCents ?? 0),
@@ -1149,9 +1348,26 @@ function buildRecibo(
   } else {
     const paidCents = selected.paidValueCents ?? selected.expectedValueCents;
     const isSettlement = selected.kind === "acerto-rescisao";
+    const installment = isSettlement
+      ? null
+      : installmentInfoFor(
+          student,
+          student.supportStartDate,
+          selected.month,
+          selected.year
+        );
+    const installmentText =
+      selected.installmentIndex && selected.installmentTotal
+        ? `parcela ${selected.installmentIndex} de ${selected.installmentTotal}`
+        : installment
+          ? `parcela ${installment.index} de ${installment.total}`
+          : null;
+    const promoApplied = selected.promoDiscountsApplied ?? [];
     const reference = isSettlement
       ? "ao acerto de rescisão do contrato de reforço escolar"
-      : `à mensalidade de ${competenceLabel(selected.month, selected.year)} do contrato de reforço escolar`;
+      : installmentText
+        ? `à ${installmentText} (${competenceLabel(selected.month, selected.year)}) do contrato de reforço escolar`
+        : `à mensalidade de ${competenceLabel(selected.month, selected.year)} do contrato de reforço escolar`;
     sections = [
       {
         heading: "Recebimento",
@@ -1163,18 +1379,29 @@ function buildRecibo(
             label: "Competência",
             value: isSettlement
               ? "Acerto de rescisão"
-              : capitalize(competenceLabel(selected.month, selected.year)),
+              : installmentText
+                ? `${capitalize(installmentText)} — ${competenceLabel(selected.month, selected.year)}`
+                : capitalize(competenceLabel(selected.month, selected.year)),
           },
-          ...(selected.discountCents && selected.discountCents > 0
+          ...((selected.discountCents && selected.discountCents > 0) ||
+          promoApplied.length > 0
             ? [
                 {
-                  label: "Mensalidade",
+                  label: installmentText ? "Valor da parcela" : "Mensalidade",
                   value: formatCents(selected.expectedValueCents),
                 },
-                {
-                  label: "Desconto de pontualidade",
-                  value: `− ${formatCents(selected.discountCents)}`,
-                },
+                ...promoApplied.map((item) => ({
+                  label: `Desconto — ${item.description}`,
+                  value: `− ${formatCents(item.amountCents)}`,
+                })),
+                ...(selected.discountCents && selected.discountCents > 0
+                  ? [
+                      {
+                        label: "Desconto de pontualidade",
+                        value: `− ${formatCents(selected.discountCents)}`,
+                      },
+                    ]
+                  : []),
               ]
             : []),
           { label: "Valor recebido", value: formatCents(paidCents) },

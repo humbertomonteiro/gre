@@ -27,6 +27,9 @@ export type StudentErrorFild =
   | "contractRenewals"
   | "educationLevel"
   | "pricingPlan"
+  | "contractSemester"
+  | "contractInstallments"
+  | "promotionalDiscounts"
   | "userId";
 
 export class StudentError extends AppError {

@@ -120,13 +120,54 @@ service cloud.firestore {
             && data.contractTerminationFee.usedMonths >= 0
             && data.contractTerminationFee.usedMonths <= 24
             && data.contractTerminationFee.chargedMonthlyCents is int
-            && data.contractTerminationFee.chargedMonthlyCents >= 0));
+            && data.contractTerminationFee.chargedMonthlyCents >= 0))
+        // Parcelas por semestre letivo: modo, semestre (datas
+        // civis), nº de parcelas e entrada validados; os
+        // descontos promocionais são lista limitada (os itens são
+        // validados no app: descrição obrigatória, centavos ou
+        // pontos-base).
+        && (!('contractBillingMode' in data)
+          || data.contractBillingMode in ['mensalidades', 'parcelas-semestre'])
+        && (!('contractSemester' in data)
+          || data.contractSemester == null
+          || (data.contractSemester is map
+            && data.contractSemester.name is string
+            && data.contractSemester.name.size() <= 80
+            && data.contractSemester.startDate is string
+            && data.contractSemester.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+            && data.contractSemester.endDate is string
+            && data.contractSemester.endDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+            && (!('note' in data.contractSemester)
+              || (data.contractSemester.note is string
+                && data.contractSemester.note.size() <= 200))))
+        && (!('contractInstallments' in data)
+          || data.contractInstallments == null
+          || (data.contractInstallments is int
+            && data.contractInstallments >= 1
+            && data.contractInstallments <= 24))
+        && (!('contractEntryKind' in data)
+          || data.contractEntryKind in ['entrante', 'antigo'])
+        && (!('promotionalDiscounts' in data)
+          || (data.promotionalDiscounts is list
+            && data.promotionalDiscounts.size() <= 20));
     }
 
     function validMonthlyPaymentMoneyDates(data) {
       return validCents(data, 'expectedValueCents', 1)
         && validCents(data, 'paidValueCents', 0)
         && validCents(data, 'discountCents', 0)
+        && validCents(data, 'promoDiscountCents', 0)
+        && (!('promoDiscountsApplied' in data)
+          || (data.promoDiscountsApplied is list
+            && data.promoDiscountsApplied.size() <= 20))
+        && (!('installmentIndex' in data)
+          || (data.installmentIndex is int
+            && data.installmentIndex >= 1
+            && data.installmentIndex <= 24))
+        && (!('installmentTotal' in data)
+          || (data.installmentTotal is int
+            && data.installmentTotal >= 1
+            && data.installmentTotal <= 24))
         && validCivilDate(data, 'dueDate')
         && validCivilDate(data, 'paidAtDate')
         && validCivilDate(data, 'overdueSinceDate')
@@ -347,6 +388,8 @@ service cloud.firestore {
     function validPricingSettings(data) {
       return data.userId is string
         && validCents(data, 'onTimeDiscountCents', 0)
+        && (!('billingMode' in data)
+          || data.billingMode in ['mensalidades', 'parcelas-semestre'])
         && (!('semesters' in data)
           || (data.semesters is list && data.semesters.size() <= 12))
         && (!('contractClauses' in data)

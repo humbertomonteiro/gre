@@ -1,5 +1,13 @@
 import type { PortalRateLimitRecord } from "./portalSecurity";
 import type { PricingPlanSnapshot } from "../pricing/pricing";
+import type {
+  ContractRenewal,
+  SemesterSnapshot,
+} from "../contract/contract";
+import type {
+  AppliedPromoDiscount,
+  PromotionalDiscount,
+} from "../pricing/promotionalDiscounts";
 
 /**
  * Contrato de persistência do portal (implementado pelo repositório
@@ -26,6 +34,14 @@ export interface PortalStudentRecord {
   contractEndDate?: string | null;
   contractStatus?: string | null;
   contractTerminatedAt?: string | null;
+  /** Modo de cobrança do contrato (parcelas por semestre). */
+  contractBillingMode?: string | null;
+  contractSemester?: SemesterSnapshot | null;
+  contractInstallments?: number | null;
+  contractEntryKind?: string | null;
+  contractRenewals?: ContractRenewal[];
+  /** Descontos promocionais do aluno (descrição e escopo). */
+  promotionalDiscounts?: PromotionalDiscount[];
   /** Plano de preços contratado (tabela), quando houver. */
   pricingPlan?: PricingPlanSnapshot | null;
 }
@@ -50,6 +66,10 @@ export interface PortalPaymentRecord {
   paidAtDate?: string;
   overdueSinceDate?: string;
   discountCents?: number;
+  promoDiscountCents?: number;
+  promoDiscountsApplied?: AppliedPromoDiscount[];
+  installmentIndex?: number;
+  installmentTotal?: number;
   kind?: string;
   label?: string;
 }

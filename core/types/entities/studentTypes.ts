@@ -3,14 +3,26 @@ import { TransactionStatus } from "./TransactionTypes";
 import { CivilDate } from "../../application/dates/civilDate";
 import type {
   ContractDurationMonths,
+  ContractEntryKind,
   ContractRenewal,
   ContractStatus,
+  SemesterSnapshot,
 } from "../../application/contract/contract";
-import type { PricingPlanSnapshot } from "../../application/pricing/pricing";
+import type {
+  BillingMode,
+  PricingPlanSnapshot,
+} from "../../application/pricing/pricing";
+import type { PromotionalDiscount } from "../../application/pricing/promotionalDiscounts";
 import type { TerminationFeeSnapshot } from "../../application/finance/cancellationFee";
 
-export type { ContractDurationMonths, ContractRenewal, ContractStatus };
-export type { PricingPlanSnapshot };
+export type {
+  ContractDurationMonths,
+  ContractEntryKind,
+  ContractRenewal,
+  ContractStatus,
+  SemesterSnapshot,
+};
+export type { BillingMode, PricingPlanSnapshot, PromotionalDiscount };
 
 export const GRADES = [
   "Infantil 4",
@@ -131,6 +143,20 @@ export interface StudentProps {
   contractRenewals?: ContractRenewal[];
   /** Demonstrativo da taxa de cancelamento aplicada na rescisão. */
   contractTerminationFee?: TerminationFeeSnapshot | null;
+  /** Modo de cobrança do contrato (ausente = mensalidades). */
+  contractBillingMode?: BillingMode;
+  /** Semestre letivo contratado (modo parcelas). */
+  contractSemester?: SemesterSnapshot | null;
+  /** Nº de parcelas do período inicial (modo parcelas). */
+  contractInstallments?: number | null;
+  /** Entrada no período inicial (modo parcelas). */
+  contractEntryKind?: ContractEntryKind;
+  /**
+   * Descontos promocionais com descrição (uma parcela ou todas).
+   * Valem para cobranças em aberto/futuras; parcelas pagas
+   * mantêm o demonstrativo gravado no pagamento.
+   */
+  promotionalDiscounts?: PromotionalDiscount[];
 
   /** Nível de ensino do plano de preços (ex.: "Educação Infantil"). */
   educationLevel?: string | null;
@@ -176,6 +202,16 @@ export interface CreateStudentDTO {
   contractDurationMonths?: ContractDurationMonths;
   /** Início do contrato. Padrão: a data de início do atendimento. */
   contractStartDate?: CivilDate;
+  /** Modo de cobrança do contrato (ausente = mensalidades). */
+  contractBillingMode?: BillingMode;
+  /** Semestre letivo contratado (modo parcelas). */
+  contractSemester?: SemesterSnapshot | null;
+  /** Nº de parcelas do período inicial (modo parcelas). */
+  contractInstallments?: number | null;
+  /** Entrada no período inicial (modo parcelas). */
+  contractEntryKind?: ContractEntryKind;
+  /** Descontos promocionais com descrição. */
+  promotionalDiscounts?: PromotionalDiscount[];
   /** Nível de ensino do plano de preços. */
   educationLevel?: string | null;
   /** Plano de preços contratado (snapshot da tabela). */

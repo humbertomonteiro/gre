@@ -94,7 +94,12 @@ export default function FinanceDetailModal({
     daysLate,
     onTimeDiscountCents,
     isSettlementCharge,
+    promoDiscountCents,
+    promoDiscounts,
+    netValueCents,
+    installmentLabel,
   } = item;
+  const isInstallments = installmentLabel !== null;
   const cfg = STATUS_CONFIG[computedStatus];
   const contract = student.contractInfo();
   const plan = student.pricingPlan;
@@ -124,7 +129,7 @@ export default function FinanceDetailModal({
         });
 
   const lateFeeCents =
-    computedStatus === "overdue" ? amountDueCents - expectedValueCents : 0;
+    computedStatus === "overdue" ? amountDueCents - netValueCents : 0;
 
   const handleUndo = async () => {
     if (!payment || isUndoing) return;
@@ -160,7 +165,9 @@ export default function FinanceDetailModal({
           <p className="text-sm text-slate-500 mt-0.5">
             {isSettlementCharge
               ? (payment?.label ?? "Acerto de rescisão")
-              : `Mensalidade de ${MONTHS[month - 1]} de ${year}`}
+              : installmentLabel
+                ? `${installmentLabel} — ${MONTHS[month - 1]} de ${year}`
+                : `Mensalidade de ${MONTHS[month - 1]} de ${year}`}
           </p>
         </div>
         <button
@@ -188,7 +195,27 @@ export default function FinanceDetailModal({
               }
             />
             <DetailRow label="Vencimento" value={formatCivilDateBR(dueDate)} />
-            <DetailRow label="Valor" value={formatCents(expectedValueCents)} />
+            <DetailRow
+              label={isInstallments ? "Valor da parcela" : "Valor"}
+              value={formatCents(expectedValueCents)}
+            />
+            {promoDiscounts.map((line, index) => (
+              <DetailRow
+                key={index}
+                label={line.description}
+                value={
+                  <span className="text-green-700">
+                    − {formatCents(line.amountCents)}
+                  </span>
+                }
+              />
+            ))}
+            {promoDiscountCents > 0 && (
+              <DetailRow
+                label="Valor líquido"
+                value={formatCents(netValueCents)}
+              />
+            )}
             {computedStatus === "pending" && onTimeDiscountCents > 0 && (
               <DetailRow
                 label="Com desconto até o vencimento"
@@ -364,13 +391,28 @@ export default function FinanceDetailModal({
               }`}
             />
             <DetailRow
-              label="Mensalidade"
+              label={
+                contract.billingMode === "parcelas-semestre"
+                  ? "Valor da parcela"
+                  : "Mensalidade"
+              }
               value={formatCents(student.monthlyPaymentCents)}
             />
+            {contract.billingMode === "parcelas-semestre" &&
+              contract.semester && (
+                <DetailRow
+                  label="Calendário letivo"
+                  value={`${contract.semester.name} — aulas de ${formatCivilDateBR(contract.semester.startDate)} a ${formatCivilDateBR(contract.semester.endDate)}`}
+                />
+              )}
             {plan && (
               <DetailRow
                 label="Plano contratado"
-                value={`${plan.level} · ${plan.semesterName} · ${plan.months} ${plan.months === 1 ? "mês" : "meses"} — ${formatCents(plan.tableMonthlyCents)}/mês na tabela`}
+                value={
+                  contract.billingMode === "parcelas-semestre"
+                    ? `${plan.level} · ${plan.semesterName} · ${plan.months} ${plan.months === 1 ? "parcela" : "parcelas"} — ${formatCents(plan.tableMonthlyCents)}/parcela na tabela`
+                    : `${plan.level} · ${plan.semesterName} · ${plan.months} ${plan.months === 1 ? "mês" : "meses"} — ${formatCents(plan.tableMonthlyCents)}/mês na tabela`
+                }
               />
             )}
             {contract.status === "rescindido" && terminationFee && (

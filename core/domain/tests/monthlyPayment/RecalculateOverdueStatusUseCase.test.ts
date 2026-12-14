@@ -16,6 +16,10 @@ function makePayment(overrides: Partial<MonthlyPaymentProps> = {}) {
     createdAt: new Date(),
     ...overrides,
   };
+  // dueDay sobrescrito sem dueDate: o vencimento acompanha o dia.
+  if (overrides.dueDay !== undefined && overrides.dueDate === undefined) {
+    props.dueDate = `${props.year}-${String(props.month).padStart(2, "0")}-${String(props.dueDay).padStart(2, "0")}`;
+  }
   const result = MonthlyPayment.create(props);
   if (!result.isSuccess) throw result.error;
   return result.value!;

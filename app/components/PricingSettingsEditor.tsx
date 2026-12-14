@@ -7,6 +7,8 @@ import SubmitButton from "@/app/components/ui/SubmitButton";
 import { useToast } from "@/app/components/feedback/Toast";
 import { usePricingSettings } from "@/app/contexts/PricingSettingsContext";
 import {
+  BILLING_MODE_LABELS,
+  BillingMode,
   ContractClause,
   PricingLevel,
   PricingSemester,
@@ -16,11 +18,10 @@ import {
   formatCentsInput,
   parseMoneyInput,
 } from "@/core/application/money/money";
-
-const MONTHS = [
-  "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
-  "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
-];
+import {
+  isCivilDate,
+  parseCivilDate,
+} from "@/core/application/dates/civilDate";
 
 interface TierDraft {
   months: string;
@@ -34,23 +35,27 @@ interface LevelDraft {
 
 interface SemesterDraft {
   name: string;
-  startMonth: number;
-  endMonth: number;
+  startDate: string;
+  endDate: string;
+  note: string;
   levels: LevelDraft[];
 }
 
 function toDraft(settings: PricingSettings): {
+  billingMode: BillingMode;
   semesters: SemesterDraft[];
   discount: string;
   clauses: ContractClause[];
 } {
   return {
+    billingMode: settings.billingMode,
     discount: formatCentsInput(settings.onTimeDiscountCents),
     clauses: settings.contractClauses.map((clause) => ({ ...clause })),
     semesters: settings.semesters.map((semester) => ({
       name: semester.name,
-      startMonth: semester.startMonth,
-      endMonth: semester.endMonth,
+      startDate: semester.startDate,
+      endDate: semester.endDate,
+      note: semester.note,
       levels: semester.levels.map((level) => ({
         name: level.name,
         tiers: level.tiers.map((tier) => ({
@@ -71,14 +76,20 @@ function fromDraft(
     return { error: "Informe um desconto de pontualidade válido (ex.: 20,00)." };
   }
 
+  const isInstallments = draft.billingMode === "parcelas-semestre";
   const semesters: PricingSemester[] = [];
   for (const semester of draft.semesters) {
     if (!semester.name.trim()) {
       return { error: "Todo semestre precisa de um nome." };
     }
-    if (semester.startMonth > semester.endMonth) {
+    if (!isCivilDate(semester.startDate) || !isCivilDate(semester.endDate)) {
       return {
-        error: `No semestre "${semester.name}", o mês inicial não pode ser depois do mês final.`,
+        error: `Informe o início e o fim das aulas do semestre "${semester.name}".`,
+      };
+    }
+    if (semester.endDate < semester.startDate) {
+      return {
+        error: `No semestre "${semester.name}", o fim das aulas não pode ser antes do início.`,
       };
     }
     const levels: PricingLevel[] = [];
@@ -93,17 +104,19 @@ function fromDraft(
         const monthlyCents = parseMoneyInput(tier.price);
         if (!Number.isInteger(months) || months < 1 || months > 24) {
           return {
-            error: `Duração inválida em "${level.name}": informe de 1 a 24 meses.`,
+            error: isInstallments
+              ? `Parcelas inválidas em "${level.name}": informe de 1 a 24 parcelas.`
+              : `Duração inválida em "${level.name}": informe de 1 a 24 meses.`,
           };
         }
         if (monthlyCents === null || monthlyCents <= 0) {
           return {
-            error: `Mensalidade inválida em "${level.name}" (${months} meses).`,
+            error: `${isInstallments ? "Valor da parcela" : "Mensalidade"} inválido em "${level.name}" (${months} ${isInstallments ? "parcelas" : "meses"}).`,
           };
         }
         if (seenMonths.has(months)) {
           return {
-            error: `Duração de ${months} meses repetida em "${level.name}".`,
+            error: `${isInstallments ? "Faixa de" : "Duração de"} ${months} ${isInstallments ? "parcelas" : "meses"} repetida em "${level.name}".`,
           };
         }
         seenMonths.add(months);
@@ -114,8 +127,11 @@ function fromDraft(
     }
     semesters.push({
       name: semester.name.trim(),
-      startMonth: semester.startMonth,
-      endMonth: semester.endMonth,
+      startMonth: parseCivilDate(semester.startDate)!.month,
+      endMonth: parseCivilDate(semester.endDate)!.month,
+      startDate: semester.startDate,
+      endDate: semester.endDate,
+      note: semester.note.trim().slice(0, 200),
       levels,
     });
   }
@@ -130,6 +146,7 @@ function fromDraft(
   return {
     settings: {
       userId,
+      billingMode: draft.billingMode,
       semesters,
       onTimeDiscountCents: discountCents,
       contractClauses: clauses,
@@ -205,6 +222,31 @@ export default function PricingSettingsEditor() {
       </div>
 
       <FormField
+        name="billingMode"
+        label="Modo de cobrança da escola"
+        hint={
+          draft.billingMode === "parcelas-semestre"
+            ? "O contrato segue o calendário letivo do semestre e é cobrado em parcelas mensais dentro do período de aulas (o mês final parcial conta como parcela cheia)."
+            : "O contrato é cobrado por mensalidades de meses corridos a partir do início."
+        }
+      >
+        <select
+          value={draft.billingMode}
+          onChange={(e) =>
+            update({ ...draft, billingMode: e.target.value as BillingMode })
+          }
+          className={inputClassName(false, "text-sm max-w-md")}
+          disabled={isSaving}
+        >
+          {(Object.keys(BILLING_MODE_LABELS) as BillingMode[]).map((mode) => (
+            <option key={mode} value={mode}>
+              {BILLING_MODE_LABELS[mode]}
+            </option>
+          ))}
+        </select>
+      </FormField>
+
+      <FormField
         name="onTimeDiscount"
         label="Desconto de pontualidade (R$)"
         hint="Desconto para pagamentos até o vencimento."
@@ -241,43 +283,39 @@ export default function PricingSettingsEditor() {
                 />
               </FormField>
             </div>
-            <FormField name={`semester-${semesterIndex}-start`} label="De">
-              <select
-                value={semester.startMonth}
+            <FormField
+              name={`semester-${semesterIndex}-start`}
+              label="Início das aulas"
+            >
+              <input
+                type="date"
+                value={semester.startDate}
                 onChange={(e) =>
                   updateSemester(semesterIndex, {
                     ...semester,
-                    startMonth: Number(e.target.value),
+                    startDate: e.target.value,
                   })
                 }
                 className={inputClassName(false, "text-sm")}
                 disabled={isSaving}
-              >
-                {MONTHS.map((month, i) => (
-                  <option key={month} value={i + 1}>
-                    {month}
-                  </option>
-                ))}
-              </select>
+              />
             </FormField>
-            <FormField name={`semester-${semesterIndex}-end`} label="Até">
-              <select
-                value={semester.endMonth}
+            <FormField
+              name={`semester-${semesterIndex}-end`}
+              label="Fim das aulas"
+            >
+              <input
+                type="date"
+                value={semester.endDate}
                 onChange={(e) =>
                   updateSemester(semesterIndex, {
                     ...semester,
-                    endMonth: Number(e.target.value),
+                    endDate: e.target.value,
                   })
                 }
                 className={inputClassName(false, "text-sm")}
                 disabled={isSaving}
-              >
-                {MONTHS.map((month, i) => (
-                  <option key={month} value={i + 1}>
-                    {month}
-                  </option>
-                ))}
-              </select>
+              />
             </FormField>
             <button
               type="button"
@@ -296,6 +334,26 @@ export default function PricingSettingsEditor() {
               Remover semestre
             </button>
           </div>
+
+          <FormField
+            name={`semester-${semesterIndex}-note`}
+            label="Observação do calendário (opcional)"
+            hint="Aparece no contrato. Ex.: julho com aulas até dia 15 e colônia de férias depois."
+          >
+            <input
+              type="text"
+              value={semester.note}
+              maxLength={200}
+              onChange={(e) =>
+                updateSemester(semesterIndex, {
+                  ...semester,
+                  note: e.target.value,
+                })
+              }
+              className={inputClassName(false, "text-sm")}
+              disabled={isSaving}
+            />
+          </FormField>
 
           {semester.levels.map((level, levelIndex) => (
             <div
@@ -340,8 +398,16 @@ export default function PricingSettingsEditor() {
 
               <div className="space-y-2">
                 <div className="grid grid-cols-[7rem_1fr_2.75rem] gap-2 text-xs font-medium text-slate-500">
-                  <span>Duração (meses)</span>
-                  <span>Mensalidade (R$)</span>
+                  <span>
+                    {draft.billingMode === "parcelas-semestre"
+                      ? "Parcelas"
+                      : "Duração (meses)"}
+                  </span>
+                  <span>
+                    {draft.billingMode === "parcelas-semestre"
+                      ? "Valor da parcela (R$)"
+                      : "Mensalidade (R$)"}
+                  </span>
                   <span aria-hidden="true" />
                 </div>
                 {level.tiers.map((tier, tierIndex) => (
@@ -446,7 +512,7 @@ export default function PricingSettingsEditor() {
             ...draft,
             semesters: [
               ...draft.semesters,
-              { name: "", startMonth: 1, endMonth: 6, levels: [] },
+              { name: "", startDate: "", endDate: "", note: "", levels: [] },
             ],
           })
         }

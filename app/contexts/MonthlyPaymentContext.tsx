@@ -38,6 +38,7 @@ import {
 } from "./monthlyPaymentView";
 import { usePricingSettings } from "./PricingSettingsContext";
 import { grantedOnTimeDiscount } from "@/core/application/pricing/pricing";
+import { promoDiscountsForCompetence } from "@/core/application/pricing/promotionalDiscounts";
 
 export type { StudentPaymentView } from "./monthlyPaymentView";
 
@@ -332,15 +333,23 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
       existingRecord?.dueDate ?? student.dueDateInMonth(viewMonth, viewYear)!;
     const expectedValueCents =
       existingRecord?.expectedValueCents ?? student.monthlyPaymentCents;
-    // Desconto de pontualidade: pagamento até o vencimento concede
-    // o desconto configurado (registrado no pagamento).
+    // Descontos promocionais reduzem a parcela primeiro; o
+    // demonstrativo é gravado no pagamento (parcela paga nunca é
+    // recalculada). A pontualidade incide sobre o líquido.
+    const promo = promoDiscountsForCompetence(
+      student.promotionalDiscounts,
+      viewMonth,
+      viewYear,
+      expectedValueCents
+    );
     const discountCents = grantedOnTimeDiscount(
-      expectedValueCents,
+      promo.netCents,
       paidValueCents,
       dueDate,
       paidAtDate,
       onTimeDiscountCents
     );
+    const installment = student.installmentInfo(viewMonth, viewYear);
 
     const props: MonthlyPaymentProps = existingRecord
       ? {
@@ -348,6 +357,12 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
           paidValueCents,
           paidAtDate,
           discountCents,
+          promoDiscountCents: promo.totalCents,
+          promoDiscountsApplied: promo.items,
+          installmentIndex:
+            existingRecord.installmentIndex ?? installment?.index,
+          installmentTotal:
+            existingRecord.installmentTotal ?? installment?.total,
           paymentMethod: paymentMethod ?? existingRecord.paymentMethod,
           notes: notes ?? existingRecord.notes,
           status: "paid",
@@ -365,6 +380,10 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
           paidValueCents,
           paidAtDate,
           discountCents,
+          promoDiscountCents: promo.totalCents,
+          promoDiscountsApplied: promo.items,
+          installmentIndex: installment?.index,
+          installmentTotal: installment?.total,
           paymentMethod,
           notes,
           status: "paid",
@@ -397,12 +416,23 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     if (record && input.status === "paid") {
       const paidValueCents = input.paidValueCents ?? record.paidValueCents ?? 0;
       const paidAtDate = input.paidAtDate ?? record.paidAtDate;
+      const student = students.find((s) => s.id === record.studentId);
+      const promo = record.isSettlementCharge
+        ? { items: [], totalCents: 0, netCents: record.expectedValueCents }
+        : promoDiscountsForCompetence(
+            student?.promotionalDiscounts,
+            record.month,
+            record.year,
+            record.expectedValueCents
+          );
       effectiveInput = {
         ...input,
+        promoDiscountCents: promo.totalCents,
+        promoDiscountsApplied: promo.items,
         discountCents:
           paidAtDate && !record.isSettlementCharge
             ? grantedOnTimeDiscount(
-                record.expectedValueCents,
+                promo.netCents,
                 paidValueCents,
                 record.dueDate,
                 paidAtDate,
@@ -411,7 +441,14 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
             : 0,
       };
     } else if (input.status && input.status !== "paid") {
-      effectiveInput = { ...input, discountCents: 0 };
+      // Desfazer o pagamento limpa os demonstrativos: a cobrança
+      // volta a refletir os descontos vigentes do aluno.
+      effectiveInput = {
+        ...input,
+        discountCents: 0,
+        promoDiscountCents: 0,
+        promoDiscountsApplied: [],
+      };
     }
 
     const uc = makeUpdateMonthlyPaymentUseCase();

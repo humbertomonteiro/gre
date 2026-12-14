@@ -27,9 +27,15 @@ import {
 } from "../../application/dates/civilDate";
 import {
   ContractInfo,
+  InstallmentInfo,
+  RenewSemesterInput,
+  dueDateForInstallment,
+  installmentInfoFor,
   isContractDuration,
   isMonthInContract,
   normalizeContractFields,
+  periodForCompetence,
+  contractPeriods,
   renewContractFields,
   terminateContractFields,
   contractInfoOf,
@@ -37,6 +43,11 @@ import {
 } from "../../application/contract/contract";
 import { PaymentHistory } from "../../types/entities";
 import { normalizePricingPlan } from "../../application/pricing/pricing";
+import {
+  PromotionalDiscount,
+  normalizePromoDiscount,
+  normalizePromoDiscounts,
+} from "../../application/pricing/promotionalDiscounts";
 import {
   TerminationFeeSnapshot,
   normalizeTerminationFee,
@@ -61,6 +72,8 @@ export class Student {
           )
         );
       }
+
+      Student.assertPromoDiscountsValid(props.promotionalDiscounts);
 
       const now = new Date();
 
@@ -111,6 +124,8 @@ export class Student {
           )
         );
       }
+
+      Student.assertPromoDiscountsValid(updates.promotionalDiscounts);
 
       const updatedProps: StudentProps = Student.normalizeMoneyAndDates({
         ...this.props,
@@ -246,6 +261,10 @@ export class Student {
 
     // Plano de preços: snapshot válido ou ausência (alunos antigos).
     normalized.pricingPlan = normalizePricingPlan(props.pricingPlan);
+    // Descontos promocionais: só os válidos (descrição obrigatória).
+    normalized.promotionalDiscounts = normalizePromoDiscounts(
+      props.promotionalDiscounts
+    );
     normalized.educationLevel =
       typeof props.educationLevel === "string" && props.educationLevel.trim()
         ? props.educationLevel.trim().slice(0, 80)
@@ -278,6 +297,7 @@ export class Student {
       this.validateCognitiveDifficulty();
       this.validateContract();
       this.validatePricingPlan();
+      this.validatePromoDiscounts();
       this.validateUserId();
 
       return Result.success<void>(undefined);
@@ -701,6 +721,33 @@ export class Student {
         "contractTerminationFee",
         "O demonstrativo da taxa de cancelamento é inválido."
       );
+
+    // Modo parcelas: semestre letivo e nº de parcelas coerentes.
+    if (this.props.contractBillingMode === "parcelas-semestre") {
+      const info = this.contractInfo();
+      if (!info.semester)
+        throw new StudentError(
+          "contractSemester",
+          "Contrato por parcelas exige o semestre letivo (início e fim das aulas)."
+        );
+      if (
+        info.installments === null ||
+        info.installments < 1 ||
+        info.installments > 24
+      )
+        throw new StudentError(
+          "contractInstallments",
+          "O número de parcelas deve ser de 1 a 24."
+        );
+      if (
+        isCivilDate(contractStartDate) &&
+        compareCivilDates(contractStartDate, info.semester.endDate) > 0
+      )
+        throw new StudentError(
+          "contractStartDate",
+          "O início do contrato não pode ser posterior ao fim das aulas do semestre."
+        );
+    }
   }
 
   private validatePricingPlan(): void {
@@ -723,6 +770,46 @@ export class Student {
         "pricingPlan",
         "O plano de preços contratado é inválido."
       );
+  }
+
+  private validatePromoDiscounts(): void {
+    const { promotionalDiscounts } = this.props;
+    if (promotionalDiscounts === undefined) return;
+    if (!Array.isArray(promotionalDiscounts))
+      throw new StudentError(
+        "promotionalDiscounts",
+        "Os descontos promocionais devem ser uma lista."
+      );
+    // A normalização já descartou inválidos; aqui só o limite.
+    if (promotionalDiscounts.length > 20)
+      throw new StudentError(
+        "promotionalDiscounts",
+        "São permitidos no máximo 20 descontos promocionais."
+      );
+  }
+
+  /**
+   * Descontos promocionais explicitamente inválidos são erro de
+   * entrada (a normalização tolerante é para documentos antigos).
+   */
+  private static assertPromoDiscountsValid(
+    discounts: PromotionalDiscount[] | undefined
+  ): void {
+    if (discounts === undefined) return;
+    if (!Array.isArray(discounts) || discounts.length > 20) {
+      throw new StudentError(
+        "promotionalDiscounts",
+        "Os descontos promocionais devem ser uma lista de até 20 itens."
+      );
+    }
+    for (const discount of discounts) {
+      if (normalizePromoDiscount(discount) === null) {
+        throw new StudentError(
+          "promotionalDiscounts",
+          "Desconto promocional inválido: informe uma descrição breve, um valor fixo ou percentual válido e o escopo."
+        );
+      }
+    }
   }
 
   private validateUserId(): void {
@@ -822,6 +909,21 @@ export class Student {
   get pricingPlan() {
     return this.props.pricingPlan ?? null;
   }
+  get contractBillingMode() {
+    return this.contractInfo().billingMode;
+  }
+  get contractSemester() {
+    return this.contractInfo().semester;
+  }
+  get contractInstallments() {
+    return this.contractInfo().installments;
+  }
+  get contractEntryKind() {
+    return this.contractInfo().entryKind;
+  }
+  get promotionalDiscounts() {
+    return this.props.promotionalDiscounts ?? [];
+  }
 
   /** Visão completa do contrato (status derivado das datas). */
   public contractInfo(today?: Parameters<typeof contractInfoOf>[2]): ContractInfo {
@@ -860,8 +962,21 @@ export class Student {
    * se o mês é anterior ao início do aluno (sem mensalidade).
    * No mês de início, quem começa depois do dia de vencimento
    * vence no próprio dia de início — nunca nasce atrasado.
+   *
+   * No modo parcelas o vencimento segue o período letivo:
+   * entrante vence a primeira parcela no primeiro dia de aula;
+   * antigo vence no dia de vencimento (no primeiro mês, nunca
+   * antes do início das aulas). Competência fora de período não
+   * tem parcela.
    */
   public dueDateInMonth(month: number, year: number): CivilDate | null {
+    if (this.props.contractBillingMode === "parcelas-semestre") {
+      if (!this.hasStartedByMonth(month, year)) return null;
+      const periods = contractPeriods(this.props, this.props.supportStartDate);
+      const period = periodForCompetence(periods, month, year);
+      if (!period) return null;
+      return dueDateForInstallment(period, this.props.paymentDay, month, year);
+    }
     return dueDateForStudentMonth(
       this.props.supportStartDate,
       this.props.paymentDay,
@@ -870,12 +985,32 @@ export class Student {
     );
   }
 
+  /** Parcela da competência ("parcela X de N") no modo parcelas. */
+  public installmentInfo(
+    month: number,
+    year: number
+  ): InstallmentInfo | null {
+    return installmentInfoFor(
+      this.props,
+      this.props.supportStartDate,
+      month,
+      year
+    );
+  }
+
   /** Renova o contrato pelo período escolhido (reativa se rescindido). */
   public renewContract(
-    durationMonths: ContractDurationMonths
+    durationMonths: ContractDurationMonths,
+    semesterInput?: RenewSemesterInput
   ): Result<Student> {
     return this.update(
-      renewContractFields(this.props, this.props.supportStartDate, durationMonths)
+      renewContractFields(
+        this.props,
+        this.props.supportStartDate,
+        durationMonths,
+        undefined,
+        semesterInput
+      )
     );
   }
 
