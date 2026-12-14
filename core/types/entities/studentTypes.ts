@@ -7,6 +7,7 @@ import type {
   ContractStatus,
 } from "../../application/contract/contract";
 import type { PricingPlanSnapshot } from "../../application/pricing/pricing";
+import type { TerminationFeeSnapshot } from "../../application/finance/cancellationFee";
 
 export type { ContractDurationMonths, ContractRenewal, ContractStatus };
 export type { PricingPlanSnapshot };
@@ -128,6 +129,8 @@ export interface StudentProps {
   contractTerminatedAt?: CivilDate | null;
   contractTerminationReason?: string | null;
   contractRenewals?: ContractRenewal[];
+  /** Demonstrativo da taxa de cancelamento aplicada na rescisão. */
+  contractTerminationFee?: TerminationFeeSnapshot | null;
 
   /** Nível de ensino do plano de preços (ex.: "Educação Infantil"). */
   educationLevel?: string | null;

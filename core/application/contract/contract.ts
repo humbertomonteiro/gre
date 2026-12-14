@@ -36,6 +36,10 @@ import {
   parseCivilDate,
   todayCivil,
 } from "../dates/civilDate";
+import {
+  TerminationFeeSnapshot,
+  normalizeTerminationFee,
+} from "../finance/cancellationFee";
 
 export type ContractDurationMonths = number | null;
 
@@ -63,6 +67,12 @@ export interface ContractFields {
   contractTerminatedAt?: CivilDate | null;
   contractTerminationReason?: string | null;
   contractRenewals?: ContractRenewal[];
+  /**
+   * Demonstrativo da taxa de cancelamento aplicada na rescisão
+   * (regra + cálculo). Só existe em contrato rescindido; a
+   * renovação o limpa.
+   */
+  contractTerminationFee?: TerminationFeeSnapshot | null;
 }
 
 export interface ContractInfo {
@@ -192,6 +202,11 @@ export function normalizeContractFields(
     contractTerminatedAt: terminatedAt,
     contractTerminationReason: fields.contractTerminationReason ?? null,
     contractRenewals: renewals,
+    // O demonstrativo da taxa só existe em contrato rescindido.
+    contractTerminationFee:
+      terminatedAt !== null
+        ? normalizeTerminationFee(fields.contractTerminationFee)
+        : null,
   };
 }
 
@@ -291,6 +306,7 @@ export function renewContractFields(
     contractEndDate: newEndDate,
     contractTerminatedAt: null,
     contractTerminationReason: null,
+    contractTerminationFee: null,
     contractRenewals: [...normalized.contractRenewals, renewal],
     contractStatus: deriveContractStatus(
       { contractEndDate: newEndDate, contractTerminatedAt: null },
@@ -299,19 +315,25 @@ export function renewContractFields(
   };
 }
 
-/** Rescinde o contrato na data informada (cobrança até esse mês). */
+/**
+ * Rescinde o contrato na data informada (cobrança até esse mês),
+ * gravando o demonstrativo da taxa de cancelamento aplicada
+ * (quando informado) para o termo de rescisão.
+ */
 export function terminateContractFields(
   fields: ContractFields,
   supportStartDate: CivilDate,
   terminatedAt: CivilDate,
   reason?: string | null,
-  today: CivilDate = todayCivil()
+  today: CivilDate = todayCivil(),
+  terminationFee?: TerminationFeeSnapshot | null
 ): Required<ContractFields> {
   const normalized = normalizeContractFields(fields, supportStartDate, today);
   return {
     ...normalized,
     contractTerminatedAt: terminatedAt,
     contractTerminationReason: reason?.trim() ? reason.trim() : null,
+    contractTerminationFee: normalizeTerminationFee(terminationFee ?? null),
     contractStatus: "rescindido",
   };
 }

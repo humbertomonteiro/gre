@@ -18,6 +18,8 @@ import { ClassProps, ClassRepository, UpdateClassProps } from "./classTypes";
 import { NoteProps, NoteRepository } from "./noteTypes";
 import {
   MonthlyPaymentProps,
+  PAYMENT_METHOD_LABELS,
+  PaymentMethod,
   PaymentStatus,
   RegisterPaymentInput,
   UpdatePaymentInput,
@@ -48,6 +50,7 @@ export type {
   NoteProps,
   NoteRepository,
   MonthlyPaymentProps,
+  PaymentMethod,
   PaymentStatus,
   RegisterPaymentInput,
   UpdatePaymentInput,
@@ -59,4 +62,4 @@ export type {
   SchoolSettings,
 };
 
-export { GRADES };
+export { GRADES, PAYMENT_METHOD_LABELS };

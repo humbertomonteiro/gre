@@ -10,7 +10,11 @@ import {
   useMemo,
 } from "react";
 import { MonthlyPayment } from "@/core/domain/entities";
-import { MonthlyPaymentProps, UpdatePaymentInput } from "@/core/types/entities";
+import {
+  MonthlyPaymentProps,
+  PaymentMethod,
+  UpdatePaymentInput,
+} from "@/core/types/entities";
 import { makeGetMonthlyPaymentsByMonthUseCase } from "@/core/main/factories/monthlyPayment/makeGetMonthlyPaymentsByMonthUseCase";
 import { makeGetAllMonthlyPaymentsByUserUseCase } from "@/core/main/factories/monthlyPayment/makeGetAllMonthlyPaymentsByUserUseCase";
 import { makeUpsertMonthlyPaymentUseCase } from "@/core/main/factories/monthlyPayment/makeUpsertMonthlyPaymentUseCase";
@@ -21,6 +25,8 @@ import { Student } from "@/core/domain/entities";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 import { CivilDate, parseCivilDate, todayCivil } from "@/core/application/dates/civilDate";
 import {
+  CancellationFeeConfig,
+  DEFAULT_CANCELLATION_FEE_CONFIG,
   DEFAULT_LATE_FEE_CONFIG,
   LateFeeConfig,
 } from "@/core/application/finance/financeSettings";
@@ -60,7 +66,8 @@ interface MonthlyPaymentContextType {
     student: Student,
     paidValueCents: number,
     paidAtDate: CivilDate,
-    notes?: string
+    notes?: string,
+    paymentMethod?: PaymentMethod
   ) => Promise<{ error?: string }>;
   updatePayment: (
     paymentId: string,
@@ -79,6 +86,11 @@ interface MonthlyPaymentContextType {
   onTimeDiscountCents: number;
   updateLateFeeConfig: (
     config: LateFeeConfig
+  ) => Promise<{ error?: string }>;
+  // regra padrão da taxa de cancelamento configurada pelo dono
+  cancellationFeeConfig: CancellationFeeConfig;
+  updateCancellationFeeConfig: (
+    config: CancellationFeeConfig
   ) => Promise<{ error?: string }>;
 }
 
@@ -103,6 +115,10 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     userId: string;
     config: LateFeeConfig;
   } | null>(null);
+  const [loadedCancellation, setLoadedCancellation] = useState<{
+    userId: string;
+    config: CancellationFeeConfig;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
@@ -113,6 +129,11 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     loadedLateFee && loadedLateFee.userId === userId
       ? loadedLateFee.config
       : DEFAULT_LATE_FEE_CONFIG;
+  // Regra padrão de cancelamento (padrão: recálculo pela tabela).
+  const cancellationFeeConfig =
+    loadedCancellation && loadedCancellation.userId === userId
+      ? loadedCancellation.config
+      : DEFAULT_CANCELLATION_FEE_CONFIG;
 
   const reload = useCallback(async () => {
     // Limpa a chave para o estado de carregamento voltar a ser exibido
@@ -202,17 +223,19 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     [students, allRecords, now, lateFeeConfig, onTimeDiscountCents]
   );
 
-  // ── configuração da multa por atraso ─────────────────────────────────────
+  // ── configurações financeiras (multa + cancelamento) ─────────────────────
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
     new FirebaseFinanceSettingsRepository()
-      .findLateFeeConfig(userId)
-      .then((config) => {
-        if (!cancelled) setLoadedLateFee({ userId, config });
+      .findFinanceSettings(userId)
+      .then((settings) => {
+        if (cancelled) return;
+        setLoadedLateFee({ userId, config: settings.lateFee });
+        setLoadedCancellation({ userId, config: settings.cancellation });
       })
       .catch(() => {
-        // Sem leitura, vale o padrão histórico.
+        // Sem leitura, valem os padrões históricos.
       });
     return () => {
       cancelled = true;
@@ -223,9 +246,9 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     async (config: LateFeeConfig): Promise<{ error?: string }> => {
       if (!userId) return { error: "Usuário não autenticado." };
       try {
-        await new FirebaseFinanceSettingsRepository().saveLateFeeConfig(
+        await new FirebaseFinanceSettingsRepository().saveFinanceSettings(
           userId,
-          config
+          { lateFee: config, cancellation: cancellationFeeConfig }
         );
         setLoadedLateFee({ userId, config });
         return {};
@@ -233,7 +256,24 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
         return { error: friendlyErrorMessage(err) };
       }
     },
-    [userId]
+    [userId, cancellationFeeConfig]
+  );
+
+  const updateCancellationFeeConfig = useCallback(
+    async (config: CancellationFeeConfig): Promise<{ error?: string }> => {
+      if (!userId) return { error: "Usuário não autenticado." };
+      try {
+        await new FirebaseFinanceSettingsRepository().saveFinanceSettings(
+          userId,
+          { lateFee: lateFeeConfig, cancellation: config }
+        );
+        setLoadedCancellation({ userId, config });
+        return {};
+      } catch (err) {
+        return { error: friendlyErrorMessage(err) };
+      }
+    },
+    [userId, lateFeeConfig]
   );
 
   // ── navegação ────────────────────────────────────────────────────────────
@@ -271,7 +311,8 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     student: Student,
     paidValueCents: number,
     paidAtDate: CivilDate,
-    notes?: string
+    notes?: string,
+    paymentMethod?: PaymentMethod
   ): Promise<{ error?: string }> => {
     if (!user?.id) return { error: "Usuário não autenticado" };
     if (!student.hasStartedByMonth(viewMonth, viewYear)) {
@@ -307,6 +348,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
           paidValueCents,
           paidAtDate,
           discountCents,
+          paymentMethod: paymentMethod ?? existingRecord.paymentMethod,
           notes: notes ?? existingRecord.notes,
           status: "paid",
           updatedAt: new Date(),
@@ -323,6 +365,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
           paidValueCents,
           paidAtDate,
           discountCents,
+          paymentMethod,
           notes,
           status: "paid",
           createdAt: new Date(),
@@ -460,6 +503,8 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
         lateFeeConfig,
         onTimeDiscountCents,
         updateLateFeeConfig,
+        cancellationFeeConfig,
+        updateCancellationFeeConfig,
       }}
     >
       {children}

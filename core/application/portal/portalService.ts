@@ -627,7 +627,7 @@ export class PortalService {
       guardianName: student.guardianName,
       schoolName: student.schoolName,
       competenceLabel: isSettlementCharge
-        ? "Acerto de rescisão"
+        ? (payment.label ?? "Acerto de rescisão")
         : monthLabel(payment.month, payment.year),
       amountCents,
       amountLabel: formatCents(amountCents),

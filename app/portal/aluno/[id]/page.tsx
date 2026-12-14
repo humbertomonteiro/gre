@@ -222,7 +222,7 @@ export default function PortalAlunoPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-medium text-slate-900">
                     {payment.isSettlementCharge
-                      ? "Acerto de rescisão"
+                      ? (payment.label ?? "Acerto de rescisão")
                       : competenceLabel(payment.month, payment.year)}
                   </p>
                   <StatusBadge payment={payment} />

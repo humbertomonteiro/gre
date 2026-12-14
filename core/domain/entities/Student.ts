@@ -37,6 +37,10 @@ import {
 } from "../../application/contract/contract";
 import { PaymentHistory } from "../../types/entities";
 import { normalizePricingPlan } from "../../application/pricing/pricing";
+import {
+  TerminationFeeSnapshot,
+  normalizeTerminationFee,
+} from "../../application/finance/cancellationFee";
 
 export class Student {
   private constructor(private readonly props: StudentProps) {}
@@ -686,6 +690,17 @@ export class Student {
         "contractRenewals",
         "O histórico de renovações do contrato é inválido."
       );
+
+    const { contractTerminationFee } = this.props;
+    if (
+      contractTerminationFee !== undefined &&
+      contractTerminationFee !== null &&
+      normalizeTerminationFee(contractTerminationFee) === null
+    )
+      throw new StudentError(
+        "contractTerminationFee",
+        "O demonstrativo da taxa de cancelamento é inválido."
+      );
   }
 
   private validatePricingPlan(): void {
@@ -795,6 +810,9 @@ export class Student {
   get contractTerminationReason() {
     return this.props.contractTerminationReason ?? null;
   }
+  get contractTerminationFee() {
+    return this.props.contractTerminationFee ?? null;
+  }
   get contractRenewals() {
     return this.props.contractRenewals ?? [];
   }
@@ -861,10 +879,14 @@ export class Student {
     );
   }
 
-  /** Rescinde o contrato na data informada (cobrança até esse mês). */
+  /**
+   * Rescinde o contrato na data informada (cobrança até esse mês),
+   * registrando o demonstrativo da taxa de cancelamento aplicada.
+   */
   public terminateContract(
     terminatedAt: string,
-    reason?: string | null
+    reason?: string | null,
+    terminationFee?: TerminationFeeSnapshot | null
   ): Result<Student> {
     if (!isCivilDate(terminatedAt)) {
       return Result.failure<Student>(
@@ -879,7 +901,9 @@ export class Student {
         this.props,
         this.props.supportStartDate,
         terminatedAt,
-        reason
+        reason,
+        undefined,
+        terminationFee
       )
     );
   }

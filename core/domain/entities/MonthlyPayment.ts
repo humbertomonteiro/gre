@@ -115,12 +115,16 @@ export class MonthlyPayment {
         : undefined;
     const kind =
       props.kind === "acerto-rescisao" ? "acerto-rescisao" : undefined;
+    const paymentMethod = MonthlyPayment.normalizePaymentMethod(
+      props.paymentMethod
+    );
 
     const normalized: MonthlyPaymentProps = {
       ...props,
       dueDate,
       discountCents,
       kind,
+      paymentMethod,
       expectedValueCents,
       expectedValue: isValidCents(expectedValueCents)
         ? centsToReais(expectedValueCents)
@@ -199,6 +203,14 @@ export class MonthlyPayment {
       !isValidCents(input.discountCents)
     ) {
       delete normalized.discountCents;
+    }
+
+    if (input.paymentMethod !== undefined) {
+      const method = MonthlyPayment.normalizePaymentMethod(
+        input.paymentMethod
+      );
+      if (method) normalized.paymentMethod = method;
+      else delete normalized.paymentMethod;
     }
 
     // Updates também não podem carregar `undefined` para o Firestore.
@@ -288,6 +300,15 @@ export class MonthlyPayment {
     )
       return new MonthlyPaymentError("status", "Tipo de cobrança inválido.");
 
+    if (
+      props.paymentMethod !== undefined &&
+      !MonthlyPayment.normalizePaymentMethod(props.paymentMethod)
+    )
+      return new MonthlyPaymentError(
+        "paidValue",
+        "Forma de pagamento inválida."
+      );
+
     const validStatuses: PaymentStatus[] = ["pending", "paid", "overdue"];
     if (!props.status || !validStatuses.includes(props.status))
       return new MonthlyPaymentError("status", "Status inválido.");
@@ -325,6 +346,20 @@ export class MonthlyPayment {
   get discountCents() { return this.props.discountCents ?? 0; }
   get kind() { return this.props.kind ?? "mensalidade"; }
   get label() { return this.props.label; }
+  get paymentMethod() { return this.props.paymentMethod; }
+
+  /** Forma de pagamento válida ou undefined (descarta valores estranhos). */
+  public static normalizePaymentMethod(
+    value: unknown
+  ): MonthlyPaymentProps["paymentMethod"] {
+    return value === "pix" ||
+      value === "dinheiro" ||
+      value === "transferencia" ||
+      value === "cartao" ||
+      value === "outro"
+      ? value
+      : undefined;
+  }
   get settlement() { return this.props.settlement; }
   /** Cobrança de acerto de rescisão (fora do período do contrato, mas devida). */
   get isSettlementCharge() { return this.kind === "acerto-rescisao"; }

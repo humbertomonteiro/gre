@@ -57,6 +57,12 @@ import {
   calculateTerminationSettlement,
   normalizePricingPlan,
 } from "../pricing/pricing";
+import {
+  CANCELLATION_RULE_LABELS,
+  TerminationFeeSnapshot,
+  normalizeTerminationFee,
+} from "../finance/cancellationFee";
+import { PAYMENT_METHOD_LABELS } from "../../types/entities/monthlyPaymentTypes";
 
 export interface DocumentContext {
   student: StudentProps;
@@ -902,6 +908,146 @@ function buildNotificacaoInadimplencia(
 
 // ── 7. Termo de rescisão ──────────────────────────────────────────────────
 
+/**
+ * Seção da taxa de cancelamento do termo de rescisão: registra a
+ * regra aplicada e o demonstrativo gravados na rescisão
+ * (`contractTerminationFee`). Rescisões antigas, sem o
+ * demonstrativo, caem para o recálculo pela tabela.
+ */
+function terminationFeeSection(
+  ctx: DocumentContext,
+  terminationDate: CivilDate,
+  settlementCharge: MonthlyPaymentProps | undefined
+): DocumentSection | null {
+  const student = ctx.student;
+  const info = infoOf(ctx);
+  const fee: TerminationFeeSnapshot | null = normalizeTerminationFee(
+    student.contractTerminationFee
+  );
+
+  const chargeFields: DocumentSection["fields"] = settlementCharge
+    ? [
+        {
+          label: "Vencimento da taxa",
+          value: dateShort(settlementCharge.dueDate),
+        },
+        {
+          label: "Situação da taxa",
+          value: settlementCharge.status === "paid" ? "Paga" : "Em aberto",
+        },
+      ]
+    : [{ label: "Vencimento da taxa", value: GAP }];
+
+  if (!fee) {
+    // Rescisão anterior ao demonstrativo: recálculo pela tabela.
+    const settlement = calculateTerminationSettlement({
+      plan: normalizePricingPlan(student.pricingPlan),
+      contractStartDate: info.startDate,
+      contractEndDate: info.endDate,
+      terminatedAt: terminationDate,
+      chargedMonthlyCents: student.monthlyPaymentCents,
+    });
+    if (!settlement) return null;
+    return {
+      heading: "Recálculo do período utilizado (acerto de rescisão)",
+      paragraphs: [
+        "Conforme as regras comerciais do plano contratado, o cancelamento antecipado recalcula o período efetivamente utilizado pela tabela de preços:",
+      ],
+      table: {
+        headers: ["Item", "Valor"],
+        rows: [
+          ["Período contratado", `${settlement.contractedMonths} ${settlement.contractedMonths === 1 ? "mês" : "meses"}`],
+          ["Período utilizado", `${settlement.usedMonths} ${settlement.usedMonths === 1 ? "mês" : "meses"}`],
+          ["Mensalidade cobrada no contrato", formatCents(settlement.chargedMonthlyCents)],
+          ["Mensalidade do período utilizado (tabela)", formatCents(settlement.usedMonthlyCents)],
+          ["Diferença mensal", formatCents(settlement.monthlyDifferenceCents)],
+        ],
+        total: {
+          label: `Acerto (${settlement.usedMonths} × ${formatCents(settlement.monthlyDifferenceCents)})`,
+          value: formatCents(settlement.amountCents),
+        },
+      },
+      fields: chargeFields,
+    };
+  }
+
+  const monthsLabel = (months: number) =>
+    `${months} ${months === 1 ? "mês" : "meses"}`;
+
+  if (fee.rule === "sem-taxa" || fee.amountCents <= 0) {
+    return {
+      heading: "Taxa de cancelamento",
+      paragraphs: [
+        fee.rule === "sem-taxa"
+          ? "Conforme a regra de cancelamento aplicada nesta rescisão (sem taxa de cancelamento), nenhum valor é devido a título de taxa de cancelamento."
+          : "Não é devida taxa de cancelamento nesta rescisão, conforme o demonstrativo abaixo.",
+      ],
+      fields: [
+        {
+          label: "Regra aplicada",
+          value: CANCELLATION_RULE_LABELS[fee.rule],
+        },
+        { label: "Período utilizado", value: monthsLabel(fee.usedMonths) },
+        { label: "Taxa de cancelamento", value: formatCents(0) },
+      ],
+    };
+  }
+
+  const rows: string[][] = [
+    ["Regra aplicada", CANCELLATION_RULE_LABELS[fee.rule]],
+    ["Período utilizado", monthsLabel(fee.usedMonths)],
+  ];
+  if (fee.contractedMonths !== null) {
+    rows.push(["Período contratado", monthsLabel(fee.contractedMonths)]);
+  }
+  if (fee.rule === "tabela") {
+    rows.push(
+      ["Mensalidade cobrada no contrato", formatCents(fee.chargedMonthlyCents)],
+      [
+        "Mensalidade do período utilizado (tabela)",
+        formatCents(fee.usedMonthlyCents ?? 0),
+      ],
+      ["Diferença mensal", formatCents(fee.monthlyDifferenceCents ?? 0)]
+    );
+  } else if (fee.rule === "percentual-restante") {
+    rows.push(
+      ["Meses restantes", monthsLabel(fee.remainingMonths ?? 0)],
+      [
+        "Valor restante do contrato",
+        formatCents(fee.remainingValueCents ?? 0),
+      ],
+      [
+        "Percentual aplicado",
+        `${((fee.percentBps ?? 0) / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`,
+      ]
+    );
+  } else if (fee.rule === "fixa") {
+    rows.push(["Taxa fixa", formatCents(fee.fixedCents ?? fee.amountCents)]);
+  } else if (fee.rule === "manual") {
+    rows.push([
+      "Valor definido na rescisão",
+      formatCents(fee.manualCents ?? fee.amountCents),
+    ]);
+  }
+
+  return {
+    heading: "Taxa de cancelamento",
+    paragraphs: [
+      "O cancelamento antecipado observa a regra de cancelamento aplicada nesta rescisão, demonstrada a seguir. O valor é devido como cobrança própria no controle financeiro da escola:",
+    ],
+    table: {
+      headers: ["Item", "Valor"],
+      rows,
+      total: {
+        label: "Taxa de cancelamento",
+        value: formatCents(fee.amountCents),
+      },
+    },
+    fields: chargeFields,
+  };
+}
+
+
 function buildRescisao(
   ctx: DocumentContext,
   options: DocumentOptions
@@ -932,17 +1078,15 @@ function buildRescisao(
           ],
         };
 
-  const settlement = calculateTerminationSettlement({
-    plan: normalizePricingPlan(student.pricingPlan),
-    contractStartDate: info.startDate,
-    contractEndDate: info.endDate,
-    terminatedAt: terminationDate,
-    chargedMonthlyCents: student.monthlyPaymentCents,
-  });
   const settlementCharge = ctx.payments.find(
     (payment) =>
       payment.kind === "acerto-rescisao" &&
       payment.settlement?.terminationDate === terminationDate
+  );
+  const feeSection = terminationFeeSection(
+    ctx,
+    terminationDate,
+    settlementCharge
   );
 
   const sections: DocumentSection[] = [
@@ -958,50 +1102,7 @@ function buildRescisao(
         `Pelo presente termo, fica rescindido o contrato de prestação de serviços educacionais referente ao(à) aluno(a) ${fill(student.name)}, a partir da data acima indicada.`,
       ],
     },
-    ...(settlement
-      ? [
-          {
-            heading: "Recálculo do período utilizado (acerto de rescisão)",
-            paragraphs: [
-              "Conforme as regras comerciais do plano contratado, o cancelamento antecipado recalcula o período efetivamente utilizado pela tabela de preços:",
-            ],
-            table: {
-              headers: ["Item", "Valor"],
-              rows: [
-                ["Período contratado", `${settlement.contractedMonths} ${settlement.contractedMonths === 1 ? "mês" : "meses"}`],
-                ["Período utilizado", `${settlement.usedMonths} ${settlement.usedMonths === 1 ? "mês" : "meses"}`],
-                ["Mensalidade cobrada no contrato", formatCents(settlement.chargedMonthlyCents)],
-                ["Mensalidade do período utilizado (tabela)", formatCents(settlement.usedMonthlyCents)],
-                ["Diferença mensal", formatCents(settlement.monthlyDifferenceCents)],
-              ],
-              total: {
-                label: `Acerto (${settlement.usedMonths} × ${formatCents(settlement.monthlyDifferenceCents)})`,
-                value: formatCents(settlement.amountCents),
-              },
-            },
-            fields: settlementCharge
-              ? [
-                  {
-                    label: "Vencimento do acerto",
-                    value: dateShort(settlementCharge.dueDate),
-                  },
-                  {
-                    label: "Situação do acerto",
-                    value:
-                      settlementCharge.status === "paid"
-                        ? "Pago"
-                        : "Em aberto",
-                  },
-                ]
-              : [
-                  {
-                    label: "Vencimento do acerto",
-                    value: GAP,
-                  },
-                ],
-          } satisfies DocumentSection,
-        ]
-      : []),
+    ...(feeSection ? [feeSection] : []),
     financialSection,
     {
       heading: "Efeitos",
@@ -1087,7 +1188,9 @@ function buildRecibo(
           },
           {
             label: "Forma de pagamento",
-            value: fill(options.paymentMethod ?? selected.notes),
+            value: selected.paymentMethod
+              ? PAYMENT_METHOD_LABELS[selected.paymentMethod]
+              : fill(options.paymentMethod ?? selected.notes),
           },
           { label: "Recebido por", value: schoolSignature(ctx, "").name },
         ],

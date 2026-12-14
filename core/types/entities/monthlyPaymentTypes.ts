@@ -4,6 +4,16 @@ import { CivilDate } from "../../application/dates/civilDate";
 export type PaymentStatus = "pending" | "paid" | "overdue";
 /** Natureza da cobrança: mensalidade regular ou acerto de rescisão. */
 export type PaymentKind = "mensalidade" | "acerto-rescisao";
+/** Forma de pagamento registrada (opcional). */
+export type PaymentMethod = "pix" | "dinheiro" | "transferencia" | "cartao" | "outro";
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  pix: "Pix",
+  dinheiro: "Dinheiro",
+  transferencia: "Transferência",
+  cartao: "Cartão",
+  outro: "Outro",
+};
 export type ReminderType = "upcoming" | "dueToday" | "overdue";
 export type ReminderChannel = "whatsapp" | "email";
 
@@ -69,6 +79,8 @@ export interface MonthlyPaymentProps {
   kind?: PaymentKind;
   /** Rótulo da cobrança (ex.: "Acerto de rescisão"). */
   label?: string;
+  /** Forma de pagamento (quando pago; opcional). */
+  paymentMethod?: PaymentMethod;
   /** Demonstrativo do acerto de rescisão (quando kind = "acerto-rescisao"). */
   settlement?: {
     terminationDate: CivilDate;
@@ -77,6 +89,14 @@ export interface MonthlyPaymentProps {
     usedMonthlyCents: number;
     chargedMonthlyCents: number;
     monthlyDifferenceCents: number;
+    /** Regra de cancelamento aplicada (ausente = recálculo pela tabela, registros antigos). */
+    rule?: string;
+    /** Taxa cobrada em centavos (== expectedValueCents da cobrança). */
+    amountCents?: number;
+    remainingMonths?: number;
+    remainingValueCents?: number;
+    percentBps?: number;
+    fixedCents?: number;
   };
   createdAt: Date;
   updatedAt?: Date;
@@ -93,6 +113,8 @@ export interface RegisterPaymentInput {
 
 export interface UpdatePaymentInput {
   paidValueCents?: number;
+  /** Forma de pagamento (opcional). */
+  paymentMethod?: PaymentMethod;
   /** Desconto de pontualidade concedido, em centavos (0 limpa o desconto). */
   discountCents?: number;
   /** @deprecated Valor pago legado em reais decimais (transição). */

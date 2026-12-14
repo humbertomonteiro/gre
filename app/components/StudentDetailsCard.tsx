@@ -68,6 +68,7 @@ import {
   compareCivilDates,
   dueDateFor,
   formatCivilDateBR,
+  monthIndex,
   parseCivilDate,
   startMonthShortLabel,
   todayCivil,
@@ -78,10 +79,18 @@ import PricingPlanFields, {
   parseDurationValue,
   planSuggestion,
 } from "./PricingPlanFields";
+import { buildPricingPlan } from "@/core/application/pricing/pricing";
 import {
-  buildPricingPlan,
-  calculateTerminationSettlement,
-} from "@/core/application/pricing/pricing";
+  CANCELLATION_RULE_LABELS,
+  CancellationRule,
+  calculateCancellationFee,
+  defaultRuleForTermination,
+  toTerminationFeeSnapshot,
+} from "@/core/application/finance/cancellationFee";
+import {
+  bpsToPercent,
+  percentToBps,
+} from "@/core/application/finance/financeSettings";
 import { makeUpsertMonthlyPaymentUseCase } from "@/core/main/factories/monthlyPayment/makeUpsertMonthlyPaymentUseCase";
 import {
   contractDurationLabel,
@@ -137,7 +146,11 @@ export default function StudentDetailsCard({
     loadError: historyError,
     loadHistory,
   } = usePaymentHistory();
-  const { lateFeeConfig, reload: reloadPayments } = useMonthlyPayment();
+  const {
+    lateFeeConfig,
+    cancellationFeeConfig,
+    reload: reloadPayments,
+  } = useMonthlyPayment();
   const { settings: pricingSettings } = usePricingSettings();
 
   const [activeTab, setActiveTab] = useState<Tab>("dados");
@@ -184,6 +197,12 @@ export default function StudentDetailsCard({
   const [terminationDate, setTerminationDate] = useState(todayCivil());
   const [settlementDueDate, setSettlementDueDate] = useState("");
   const [terminationReason, setTerminationReason] = useState("");
+  // Taxa de cancelamento: regra escolhida na rescisão (padrão da
+  // escola pré-selecionado, trocável na hora).
+  const [feeRule, setFeeRule] = useState<CancellationRule>("tabela");
+  const [feeFixedText, setFeeFixedText] = useState("");
+  const [feePercentText, setFeePercentText] = useState("");
+  const [feeManualText, setFeeManualText] = useState("");
   const [isSavingContract, setIsSavingContract] = useState(false);
 
   // Reset do formulário quando o aluno/modo muda (ajuste durante a
@@ -577,15 +596,39 @@ export default function StudentDetailsCard({
     );
   };
 
-  /** Acerto de rescisão calculado para a data informada (ou null). */
-  const terminationSettlement = () =>
-    calculateTerminationSettlement({
+  /**
+   * Taxa de cancelamento para a regra/data escolhidas, com o
+   * demonstrativo completo para a prévia. A duração contratada
+   * efetiva considera renovações (início → término).
+   */
+  const cancellationFee = () => {
+    const info = student.contractInfo();
+    const startParts = parseCivilDate(student.contractStartDate);
+    const endParts = info.endDate ? parseCivilDate(info.endDate) : null;
+    const contractedMonths =
+      startParts && endParts
+        ? monthIndex(endParts.year, endParts.month) -
+          monthIndex(startParts.year, startParts.month) +
+          1
+        : student.contractDurationMonths;
+    const parsedPercent = Number(
+      feePercentText.replace(/\./g, "").replace(",", ".")
+    );
+    return calculateCancellationFee({
+      rule: feeRule,
+      fixedCents: parseMoneyInput(feeFixedText) ?? 0,
+      percentBps: Number.isFinite(parsedPercent)
+        ? percentToBps(parsedPercent)
+        : 0,
+      manualCents: parseMoneyInput(feeManualText) ?? 0,
       plan: student.pricingPlan,
       contractStartDate: student.contractStartDate,
-      contractEndDate: student.contractInfo().endDate,
+      contractEndDate: info.endDate,
+      contractedMonths,
       terminatedAt: terminationDate,
       chargedMonthlyCents: student.monthlyPaymentCents,
     });
+  };
 
   const defaultSettlementDueDate = (fromDate: string): string => {
     const parts = parseCivilDate(fromDate);
@@ -597,16 +640,24 @@ export default function StudentDetailsCard({
 
   const handleTerminateContract = async () => {
     if (isSavingContract) return;
-    const settlement = terminationSettlement();
+    const fee = cancellationFee();
+    if (!fee.available) {
+      toast.error(
+        fee.unavailableReason ??
+          "A regra escolhida não se aplica a este contrato. Escolha outra regra."
+      );
+      return;
+    }
     const dueDate = settlementDueDate || defaultSettlementDueDate(terminationDate);
-    if (settlement && !dueDate) {
-      toast.error("Informe o vencimento do acerto de rescisão.");
+    if (fee.amountCents > 0 && !dueDate) {
+      toast.error("Informe o vencimento da taxa de cancelamento.");
       return;
     }
 
     const terminated = student.terminateContract(
       terminationDate,
-      terminationReason.trim() || null
+      terminationReason.trim() || null,
+      toTerminationFeeSnapshot(fee)
     );
     if (!terminated.isSuccess || !terminated.value) {
       toast.error(
@@ -629,10 +680,10 @@ export default function StudentDetailsCard({
       }
       updateStudent(result.value);
 
-      // Recálculo vira cobrança no financeiro (decisão do Humberto):
-      // lançamento próprio "Acerto de rescisão", pagável como as
-      // demais mensalidades.
-      if (settlement) {
+      // A taxa de cancelamento vira cobrança no financeiro
+      // (decisão do Humberto): lançamento próprio, pagável como
+      // as demais, com o demonstrativo da regra aplicada.
+      if (fee.amountCents > 0) {
         const dueParts = parseCivilDate(dueDate)!;
         const existing = await new FirebaseMonthlyPaymentRepository()
           .findByStudent(student.id, student.userId)
@@ -643,6 +694,25 @@ export default function StudentDetailsCard({
             payment.settlement?.terminationDate === terminationDate
         );
         if (!alreadyCharged) {
+          const settlement: NonNullable<
+            import("@/core/types/entities").MonthlyPaymentProps["settlement"]
+          > = {
+            terminationDate,
+            usedMonths: fee.usedMonths,
+            contractedMonths: fee.contractedMonths ?? fee.usedMonths,
+            usedMonthlyCents: fee.usedMonthlyCents ?? 0,
+            chargedMonthlyCents: fee.chargedMonthlyCents,
+            monthlyDifferenceCents: fee.monthlyDifferenceCents ?? 0,
+            rule: fee.rule,
+            amountCents: fee.amountCents,
+          };
+          if (fee.remainingMonths !== null)
+            settlement.remainingMonths = fee.remainingMonths;
+          if (fee.remainingValueCents !== null)
+            settlement.remainingValueCents = fee.remainingValueCents;
+          if (fee.percentBps !== null) settlement.percentBps = fee.percentBps;
+          if (fee.fixedCents !== null) settlement.fixedCents = fee.fixedCents;
+
           const charge = await makeUpsertMonthlyPaymentUseCase().execute({
             id: crypto.randomUUID(),
             createdAt: new Date(),
@@ -652,24 +722,20 @@ export default function StudentDetailsCard({
             year: dueParts.year,
             dueDay: dueParts.day,
             dueDate,
-            expectedValueCents: settlement.amountCents,
+            expectedValueCents: fee.amountCents,
             status: "pending",
             kind: "acerto-rescisao",
-            label: "Acerto de rescisão",
-            settlement: {
-              terminationDate,
-              usedMonths: settlement.usedMonths,
-              contractedMonths: settlement.contractedMonths,
-              usedMonthlyCents: settlement.usedMonthlyCents,
-              chargedMonthlyCents: settlement.chargedMonthlyCents,
-              monthlyDifferenceCents: settlement.monthlyDifferenceCents,
-            },
+            label:
+              fee.rule === "tabela"
+                ? "Acerto de rescisão"
+                : "Taxa de cancelamento",
+            settlement,
           });
           if (!charge.isSuccess) {
             toast.error(
               friendlyErrorMessage(
                 charge.error,
-                "Contrato rescindido, mas não foi possível gerar a cobrança do acerto. Gere o termo e confira o financeiro."
+                "Contrato rescindido, mas não foi possível gerar a cobrança da taxa. Gere o termo e confira o financeiro."
               )
             );
             setContractAction("none");
@@ -678,10 +744,14 @@ export default function StudentDetailsCard({
         }
         await reloadPayments();
         toast.success(
-          `Contrato rescindido. Acerto de ${formatCents(settlement.amountCents)} gerado no financeiro.`
+          `Contrato rescindido. Taxa de cancelamento de ${formatCents(fee.amountCents)} gerada no financeiro.`
         );
       } else {
-        toast.success("Contrato rescindido.");
+        toast.success(
+          fee.rule === "sem-taxa"
+            ? "Contrato rescindido, sem taxa de cancelamento."
+            : "Contrato rescindido. Nenhuma taxa foi gerada."
+        );
       }
       setContractAction("none");
     } catch (error) {
@@ -727,6 +797,20 @@ export default function StudentDetailsCard({
     const today = todayCivil();
     setTerminationDate(today);
     setSettlementDueDate(defaultSettlementDueDate(today));
+    // Regra padrão da escola pré-selecionada (trocável na hora).
+    setFeeRule(
+      defaultRuleForTermination(
+        cancellationFeeConfig,
+        student.pricingPlan !== null
+      )
+    );
+    setFeeFixedText(formatCentsInput(cancellationFeeConfig.fixedCents));
+    setFeePercentText(
+      bpsToPercent(cancellationFeeConfig.percentBps).toLocaleString("pt-BR", {
+        maximumFractionDigits: 2,
+      })
+    );
+    setFeeManualText("");
     setContractAction("terminate");
   };
 
@@ -1846,44 +1930,221 @@ export default function StudentDetailsCard({
                         />
                       </FormField>
                       {(() => {
-                        const settlement = terminationSettlement();
-                        if (!settlement) return null;
+                        const fee = cancellationFee();
+                        const hasPlan = student.pricingPlan !== null;
+                        const RULE_OPTIONS: {
+                          value: CancellationRule;
+                          hint: string;
+                          disabled?: boolean;
+                        }[] = [
+                          {
+                            value: "tabela",
+                            hint: hasPlan
+                              ? "Recalcula o período utilizado pela tabela do plano."
+                              : "Indisponível: este aluno não tem plano de tabela contratado.",
+                            disabled: !hasPlan,
+                          },
+                          {
+                            value: "fixa",
+                            hint: "Valor fixo cobrado no cancelamento antecipado.",
+                          },
+                          {
+                            value: "percentual-restante",
+                            hint: "Percentual sobre os meses restantes × mensalidade.",
+                          },
+                          {
+                            value: "sem-taxa",
+                            hint: "Nenhuma taxa é cobrada.",
+                          },
+                          {
+                            value: "manual",
+                            hint: "Valor decidido agora, para este cancelamento.",
+                          },
+                        ];
                         return (
-                          <div className="rounded-lg bg-white border border-red-200 p-3 space-y-2">
-                            <p className="text-sm font-medium text-slate-700">
-                              Recálculo do cancelamento antecipado
-                            </p>
-                            <p className="text-sm text-slate-600">
-                              {settlement.usedMonths} de{" "}
-                              {settlement.contractedMonths} meses utilizados.
-                              Pela tabela, {settlement.usedMonths}{" "}
-                              {settlement.usedMonths === 1 ? "mês custa" : "meses custam"}{" "}
-                              {formatCents(settlement.usedMonthlyCents)}/mês; o
-                              contrato cobrou{" "}
-                              {formatCents(settlement.chargedMonthlyCents)}/mês.
-                              Diferença de{" "}
-                              {formatCents(settlement.monthlyDifferenceCents)} ×{" "}
-                              {settlement.usedMonths} ={" "}
-                              <strong className="text-slate-800">
-                                {formatCents(settlement.amountCents)}
-                              </strong>
-                              , gerada como cobrança &ldquo;Acerto de rescisão&rdquo; no
-                              financeiro.
-                            </p>
-                            <FormField
-                              name="settlementDueDate"
-                              label="Vencimento do acerto"
+                          <div className="rounded-lg bg-white border border-red-200 p-3 space-y-3">
+                            <fieldset className="space-y-2">
+                              <legend className="text-sm font-medium text-slate-700">
+                                Taxa de cancelamento
+                              </legend>
+                              <p className="text-xs text-slate-500">
+                                Regra padrão da escola:{" "}
+                                {CANCELLATION_RULE_LABELS[cancellationFeeConfig.mode]}
+                                . Você pode trocar para este cancelamento.
+                              </p>
+                              {RULE_OPTIONS.map((option) => (
+                                <label
+                                  key={option.value}
+                                  className={`flex items-start gap-3 min-h-11 ${
+                                    option.disabled
+                                      ? "opacity-50 cursor-not-allowed"
+                                      : "cursor-pointer"
+                                  }`}
+                                >
+                                  <input
+                                    type="radio"
+                                    name="cancellation-rule"
+                                    checked={feeRule === option.value}
+                                    disabled={option.disabled || isSavingContract}
+                                    onChange={() => setFeeRule(option.value)}
+                                    className="w-4 h-4 mt-1 accent-red-600"
+                                  />
+                                  <span>
+                                    <span className="block text-sm font-medium text-slate-800">
+                                      {CANCELLATION_RULE_LABELS[option.value]}
+                                    </span>
+                                    <span className="block text-xs text-slate-500">
+                                      {option.hint}
+                                    </span>
+                                  </span>
+                                </label>
+                              ))}
+                            </fieldset>
+
+                            {feeRule === "fixa" && (
+                              <FormField name="feeFixed" label="Valor fixo (R$)">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={feeFixedText}
+                                  onChange={(e) => setFeeFixedText(e.target.value)}
+                                  className={inputClassName(false, "text-sm")}
+                                  disabled={isSavingContract}
+                                />
+                              </FormField>
+                            )}
+                            {feeRule === "percentual-restante" && (
+                              <FormField
+                                name="feePercent"
+                                label="Percentual sobre o valor restante (%)"
+                              >
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={feePercentText}
+                                  onChange={(e) => setFeePercentText(e.target.value)}
+                                  className={inputClassName(false, "text-sm")}
+                                  disabled={isSavingContract}
+                                />
+                              </FormField>
+                            )}
+                            {feeRule === "manual" && (
+                              <FormField
+                                name="feeManual"
+                                label="Valor da taxa (R$)"
+                              >
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={feeManualText}
+                                  onChange={(e) => setFeeManualText(e.target.value)}
+                                  placeholder="0,00"
+                                  className={inputClassName(false, "text-sm")}
+                                  disabled={isSavingContract}
+                                />
+                              </FormField>
+                            )}
+
+                            {/* Prévia do cálculo */}
+                            <div
+                              className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2"
+                              aria-live="polite"
                             >
-                              <input
-                                type="date"
-                                value={settlementDueDate}
-                                onChange={(e) =>
-                                  setSettlementDueDate(e.target.value)
-                                }
-                                className={inputClassName(false, "text-sm")}
-                                disabled={isSavingContract}
-                              />
-                            </FormField>
+                              <p className="text-sm font-semibold text-slate-800">
+                                Prévia do cálculo
+                              </p>
+                              {!fee.available ? (
+                                <p className="text-sm text-red-700 mt-1">
+                                  {fee.unavailableReason}
+                                </p>
+                              ) : (
+                                <dl className="mt-1 space-y-0.5 text-sm text-slate-600">
+                                  <div className="flex justify-between gap-4">
+                                    <dt>Meses utilizados</dt>
+                                    <dd className="font-medium text-slate-800">
+                                      {fee.usedMonths}
+                                      {fee.contractedMonths !== null
+                                        ? ` de ${fee.contractedMonths}`
+                                        : ""}
+                                    </dd>
+                                  </div>
+                                  {fee.rule === "tabela" &&
+                                    fee.usedMonthlyCents !== null && (
+                                      <>
+                                        <div className="flex justify-between gap-4">
+                                          <dt>Mensalidade do período utilizado (tabela)</dt>
+                                          <dd className="font-medium text-slate-800">
+                                            {formatCents(fee.usedMonthlyCents)}/mês
+                                          </dd>
+                                        </div>
+                                        <div className="flex justify-between gap-4">
+                                          <dt>Mensalidade cobrada</dt>
+                                          <dd className="font-medium text-slate-800">
+                                            {formatCents(fee.chargedMonthlyCents)}/mês
+                                          </dd>
+                                        </div>
+                                        <div className="flex justify-between gap-4">
+                                          <dt>Diferença × meses usados</dt>
+                                          <dd className="font-medium text-slate-800">
+                                            {formatCents(fee.monthlyDifferenceCents ?? 0)} × {fee.usedMonths}
+                                          </dd>
+                                        </div>
+                                      </>
+                                    )}
+                                  {fee.rule === "percentual-restante" &&
+                                    fee.remainingValueCents !== null && (
+                                      <>
+                                        <div className="flex justify-between gap-4">
+                                          <dt>Meses restantes</dt>
+                                          <dd className="font-medium text-slate-800">
+                                            {fee.remainingMonths}
+                                          </dd>
+                                        </div>
+                                        <div className="flex justify-between gap-4">
+                                          <dt>Valor restante do contrato</dt>
+                                          <dd className="font-medium text-slate-800">
+                                            {formatCents(fee.remainingValueCents)}
+                                          </dd>
+                                        </div>
+                                      </>
+                                    )}
+                                  {!fee.earlyTermination &&
+                                    fee.rule !== "manual" &&
+                                    fee.rule !== "sem-taxa" && (
+                                      <p className="text-xs text-slate-500">
+                                        A rescisão não é antecipada (o contrato já
+                                        completou o período), então nenhuma taxa é
+                                        gerada.
+                                      </p>
+                                    )}
+                                  <div className="flex justify-between gap-4 border-t border-slate-200 pt-1 mt-1">
+                                    <dt className="font-semibold text-slate-800">
+                                      Taxa de cancelamento
+                                    </dt>
+                                    <dd className="font-bold text-slate-800">
+                                      {formatCents(fee.amountCents)}
+                                    </dd>
+                                  </div>
+                                </dl>
+                              )}
+                            </div>
+
+                            {fee.available && fee.amountCents > 0 && (
+                              <FormField
+                                name="settlementDueDate"
+                                label="Vencimento da taxa"
+                              >
+                                <input
+                                  type="date"
+                                  value={settlementDueDate}
+                                  onChange={(e) =>
+                                    setSettlementDueDate(e.target.value)
+                                  }
+                                  className={inputClassName(false, "text-sm")}
+                                  disabled={isSavingContract}
+                                />
+                              </FormField>
+                            )}
                           </div>
                         );
                       })()}

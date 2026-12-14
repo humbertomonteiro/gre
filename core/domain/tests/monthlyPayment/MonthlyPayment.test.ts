@@ -294,6 +294,48 @@ describe("desconto de pontualidade e acerto de rescisão", () => {
     expect(charge.determineReminderType(beforeDue)).toBeNull();
   });
 
+  it("forma de pagamento válida é preservada; inválida é descartada", () => {
+    const paid = makePayment({
+      status: "paid",
+      paidValueCents: 20000,
+      paidAtDate: "2026-03-09",
+      paymentMethod: "pix",
+    });
+    expect(paid.paymentMethod).toBe("pix");
+    expect(paid.toDTO().paymentMethod).toBe("pix");
+
+    const invalid = MonthlyPayment.create({
+      id: "p10",
+      studentId: "s1",
+      userId: "user-1",
+      month: 3,
+      year: 2026,
+      dueDay: 10,
+      dueDate: "2026-03-10",
+      expectedValueCents: 20000,
+      status: "paid",
+      paidValueCents: 20000,
+      paidAtDate: "2026-03-09",
+      paymentMethod: "cheque" as never,
+      createdAt: new Date(),
+    });
+    expect(invalid.isSuccess).toBe(true);
+    expect(invalid.value!.paymentMethod).toBeUndefined();
+    expect("paymentMethod" in invalid.value!.toDTO()).toBe(false);
+  });
+
+  it("update com forma de pagamento grava o método", () => {
+    const payment = makePayment({});
+    const updated = payment.update({
+      status: "paid",
+      paidValueCents: 20000,
+      paidAtDate: "2026-03-09",
+      paymentMethod: "dinheiro",
+    });
+    expect(updated.isSuccess).toBe(true);
+    expect(updated.value!.paymentMethod).toBe("dinheiro");
+  });
+
   it("discountCents inválido é normalizado para zero (legado tolerante)", () => {
     const result = MonthlyPayment.create({
       id: "p9",
