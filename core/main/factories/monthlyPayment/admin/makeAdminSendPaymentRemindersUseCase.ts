@@ -3,12 +3,14 @@ import { SendPaymentRemindersUseCase } from "../../../../domain/use-cases/monthl
 import { makeWhatsAppChannelResolver } from "../../whatsapp/makeWhatsAppChannelResolver";
 import { makeEmailProvider } from "../../email/makeEmailProvider";
 import { AdminFinanceSettingsRepository } from "../../../../infra/firebase-admin/repositories/AdminFinanceSettingsRepository";
+import { AdminPricingSettingsRepository } from "../../../../infra/firebase-admin/repositories/AdminPricingSettingsRepository";
 
 export function makeAdminSendPaymentRemindersUseCase() {
   return new SendPaymentRemindersUseCase(
     new AdminMonthlyPaymentRepository(),
     makeWhatsAppChannelResolver(),
     makeEmailProvider(),
-    new AdminFinanceSettingsRepository()
+    new AdminFinanceSettingsRepository(),
+    new AdminPricingSettingsRepository()
   );
 }

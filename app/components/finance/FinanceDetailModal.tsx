@@ -8,6 +8,7 @@ import { useToast } from "@/app/components/feedback/Toast";
 import { STATUS_CONFIG } from "@/app/components/paymentStatusConfig";
 import WhatsAppButton from "@/app/components/WhatsAppButton";
 import { StudentPaymentView, useMonthlyPayment } from "@/app/contexts/MonthlyPaymentContext";
+import { usePricingSettings } from "@/app/contexts/PricingSettingsContext";
 import { usePaymentHistory } from "@/app/contexts/usePaymentHistory";
 import { formatCents } from "@/core/application/money/money";
 import {
@@ -79,6 +80,7 @@ export default function FinanceDetailModal({
   onOpenPayment,
 }: FinanceDetailModalProps) {
   const toast = useToast();
+  const { settings: pricingSettings } = usePricingSettings();
   const { updatePayment } = useMonthlyPayment();
   const { history, isLoading: historyLoading, loadHistory } = usePaymentHistory();
   const [confirmUndo, setConfirmUndo] = useState(false);
@@ -101,7 +103,7 @@ export default function FinanceDetailModal({
   } = item;
   const isInstallments = installmentLabel !== null;
   const cfg = STATUS_CONFIG[computedStatus];
-  const contract = student.contractInfo();
+  const contract = student.contractInfo(undefined, pricingSettings);
   const plan = student.pricingPlan;
   const terminationFee = student.contractTerminationFee;
   const settlement = payment?.settlement;
@@ -328,15 +330,27 @@ export default function FinanceDetailModal({
                 ) : (
                   <>
                     <DetailRow
-                      label="Mensalidade do período utilizado (tabela)"
+                      label={
+                        contract.billingMode === "parcelas-semestre"
+                          ? "Parcela do período utilizado (tabela)"
+                          : "Mensalidade do período utilizado (tabela)"
+                      }
                       value={formatCents(settlement.usedMonthlyCents)}
                     />
                     <DetailRow
-                      label="Mensalidade cobrada"
+                      label={
+                        contract.billingMode === "parcelas-semestre"
+                          ? "Parcela cobrada"
+                          : "Mensalidade cobrada"
+                      }
                       value={formatCents(settlement.chargedMonthlyCents)}
                     />
                     <DetailRow
-                      label="Diferença × meses usados"
+                      label={
+                        contract.billingMode === "parcelas-semestre"
+                          ? "Diferença × parcelas usadas"
+                          : "Diferença × meses usados"
+                      }
                       value={`${formatCents(settlement.monthlyDifferenceCents)} × ${settlement.usedMonths}`}
                     />
                   </>

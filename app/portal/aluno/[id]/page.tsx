@@ -234,7 +234,9 @@ export default function PortalAlunoPage() {
         </h2>
         {payments.length === 0 ? (
           <p className="mt-3 rounded-2xl border border-slate-200 bg-white px-4 py-4 text-sm text-slate-600">
-            Ainda não há mensalidades registradas para este aluno.
+            Ainda não há{" "}
+            {contract.isInstallments ? "parcelas" : "mensalidades"} registradas
+            para este aluno.
           </p>
         ) : (
           <ul className="mt-3 space-y-3">

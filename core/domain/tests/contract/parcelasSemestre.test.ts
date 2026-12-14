@@ -6,6 +6,7 @@ import {
   renewContractFields,
 } from "../../../application/contract/contract";
 import {
+  PricingSettings,
   buildPricingPlan,
   calculateTerminationSettlement,
   defaultPricingSettings,
@@ -223,6 +224,143 @@ describe("contrato por parcelas do semestre", () => {
       monthlyDifferenceCents: 4000,
       amountCents: 12000,
     });
+  });
+
+  it("calendário segue a configuração: editar o fim das aulas de 15/07 para 16/07 reflete no contrato", () => {
+    const settings = settings2026();
+    settings.billingMode = "parcelas-semestre";
+    const fields = parcelasFields();
+
+    const before = contractInfoOf(fields, "2026-01-18", "2026-02-01", settings);
+    expect(before.endDate).toBe("2026-07-15");
+    expect(before.semesterSource).toBe("config");
+
+    // A escola edita o fim das aulas na configuração — nenhum
+    // aluno é editado.
+    const edited: PricingSettings = {
+      ...settings,
+      semesters: settings.semesters.map((semester) =>
+        semester.name === "1º semestre"
+          ? { ...semester, endDate: "2026-07-16" }
+          : semester
+      ),
+    };
+    const after = contractInfoOf(fields, "2026-01-18", "2026-02-01", edited);
+    expect(after.endDate).toBe("2026-07-16");
+    expect(after.semester?.endDate).toBe("2026-07-16");
+    expect(after.installments).toBe(7);
+    expect(after.semesterSource).toBe("config");
+    expect(after.periods[0]).toMatchObject({
+      endDate: "2026-07-16",
+      installments: 7,
+      semesterSource: "config",
+    });
+    expect(isMonthInContract(fields, "2026-01-18", 7, 2026, edited)).toBe(true);
+    expect(isMonthInContract(fields, "2026-01-18", 8, 2026, edited)).toBe(false);
+    expect(
+      installmentInfoFor(fields, "2026-01-18", 7, 2026, edited)
+    ).toMatchObject({ index: 7, total: 7 });
+  });
+
+  it("semestre removido da configuração: vale o snapshot gravado, com origem missing", () => {
+    const settings = settings2026();
+    settings.billingMode = "parcelas-semestre";
+    const withoutSemester: PricingSettings = {
+      ...settings,
+      semesters: settings.semesters.filter(
+        (semester) => semester.name !== "1º semestre"
+      ),
+    };
+    const info = contractInfoOf(
+      parcelasFields(),
+      "2026-01-18",
+      "2026-02-01",
+      withoutSemester
+    );
+    expect(info.endDate).toBe("2026-07-15");
+    expect(info.semesterSource).toBe("missing");
+    expect(info.installments).toBe(7);
+    expect(isMonthInContract(parcelasFields(), "2026-01-18", 7, 2026, withoutSemester)).toBe(true);
+  });
+
+  it("leitura sem configuração usa o snapshot (origem snapshot)", () => {
+    const info = contractInfoOf(parcelasFields(), "2026-01-18", "2026-02-01");
+    expect(info.endDate).toBe("2026-07-15");
+    expect(info.semesterSource).toBe("snapshot");
+  });
+
+  it("conversão do contrato legado de 2027: término 17/08 vira 16/07 com 7 parcelas", () => {
+    // Cenário do relato: pré-matrícula criada no modo mensalidades
+    // (início 18/01/2027, 7 meses → término 17/08/2027) e a escola
+    // já no modo parcelas com aulas até 16/07/2027.
+    const settings = defaultPricingSettings("dono-1", 2027);
+    settings.billingMode = "parcelas-semestre";
+    settings.semesters = settings.semesters.map((semester) =>
+      semester.name === "1º semestre"
+        ? { ...semester, startDate: "2027-01-18", endDate: "2027-07-16" }
+        : { ...semester, startDate: "2027-08-01", endDate: "2027-12-15" }
+    );
+    const suggestion = suggestInstallmentCents(
+      settings,
+      "2027-01-18",
+      "Educação Infantil",
+      7
+    )!;
+    const legacy = Student.create({
+      id: "s-legado",
+      userId: "user-1",
+      classId: "class-1",
+      name: "Aluno Legado",
+      birthDate: "2020-05-01",
+      grade: GRADES[0],
+      schoolName: "Escola",
+      guardianName: "Responsável",
+      phone: "11999999999",
+      supportStartDate: "2027-01-18",
+      monthlyPaymentCents: 14000,
+      paymentDay: 18,
+      educationLevel: "Educação Infantil",
+      contractDurationMonths: 7,
+      contractStartDate: "2027-01-18",
+      pricingPlan: buildPricingPlan(suggestion, 14000),
+    });
+    if (!legacy.isSuccess) throw legacy.error;
+    const before = legacy.value!.contractInfo("2026-12-14", settings);
+    expect(before.billingMode).toBe("mensalidades");
+    expect(before.endDate).toBe("2027-08-17");
+
+    // Payload da conversão guiada (o mesmo da tela de edição).
+    const semester = settings.semesters[0];
+    const converted = legacy.value!.update({
+      contractBillingMode: "parcelas-semestre",
+      contractSemester: {
+        name: semester.name,
+        startDate: semester.startDate,
+        endDate: semester.endDate,
+        note: semester.note,
+      },
+      contractInstallments: 7,
+      contractEntryKind: "entrante",
+      contractDurationMonths: 7,
+      contractStartDate: "2027-01-18",
+      pricingPlan: buildPricingPlan(suggestion, 14000),
+    });
+    if (!converted.isSuccess) throw converted.error;
+    const student = converted.value!;
+    const info = student.contractInfo("2026-12-14", settings);
+    expect(info.billingMode).toBe("parcelas-semestre");
+    expect(info.endDate).toBe("2027-07-16");
+    expect(info.installments).toBe(7);
+    expect(info.semesterSource).toBe("config");
+    expect(student.isMonthInContract(7, 2027, settings)).toBe(true);
+    expect(student.isMonthInContract(8, 2027, settings)).toBe(false);
+    expect(student.installmentInfo(7, 2027, settings)).toMatchObject({
+      index: 7,
+      total: 7,
+    });
+    expect(student.dueDateInMonth(1, 2027, settings)).toBe("2027-01-18");
+    expect(student.dueDateInMonth(7, 2027, settings)).toBe("2027-07-18");
+    expect(student.dueDateInMonth(8, 2027, settings)).toBeNull();
   });
 
   it("modo mensalidades segue intacto (sem parcelas nem semestre)", () => {

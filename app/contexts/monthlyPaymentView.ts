@@ -16,6 +16,7 @@ import {
   AppliedPromoDiscount,
   promoDiscountsForCompetence,
 } from "@/core/application/pricing/promotionalDiscounts";
+import type { PricingSettings } from "@/core/application/pricing/pricing";
 
 /**
  * Montagem pura das visões financeiras (mês navegado e
@@ -84,16 +85,18 @@ function buildView(
   year: number,
   now: Date,
   lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
-  onTimeDiscountCents = 0
+  onTimeDiscountCents = 0,
+  pricing?: PricingSettings | null
 ): StudentPaymentView | null {
-  const dueDate = record?.dueDate ?? student.dueDateInMonth(month, year);
+  const dueDate =
+    record?.dueDate ?? student.dueDateInMonth(month, year, pricing);
   if (!dueDate) return null;
 
   const isSettlementCharge = record?.isSettlementCharge ?? false;
   // O acerto de rescisão nasce da rescisão: é devido mesmo com a
   // competência fora do período do contrato.
   const inContract =
-    isSettlementCharge || student.isMonthInContract(month, year);
+    isSettlementCharge || student.isMonthInContract(month, year, pricing);
 
   const today = todayCivil(now);
   const todayParts = parseCivilDate(today)!;
@@ -120,7 +123,7 @@ function buildView(
   // contrato (registros antigos sem snapshot).
   const derivedInstallment = isSettlementCharge
     ? null
-    : student.installmentInfo(month, year);
+    : student.installmentInfo(month, year, pricing);
   const installmentIndex =
     record?.installmentIndex ?? derivedInstallment?.index ?? null;
   const installmentTotal =
@@ -214,7 +217,8 @@ export function buildMonthView(
   year: number,
   now: Date = new Date(),
   lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
-  onTimeDiscountCents = 0
+  onTimeDiscountCents = 0,
+  pricing?: PricingSettings | null
 ): MonthViewResult {
   const views: StudentPaymentView[] = [];
   const notStartedStudents: Student[] = [];
@@ -234,7 +238,8 @@ export function buildMonthView(
       year,
       now,
       lateFee,
-      onTimeDiscountCents
+      onTimeDiscountCents,
+      pricing
     );
     if (view) views.push(view);
     // Cobranças de acerto da competência aparecem como itens
@@ -247,7 +252,8 @@ export function buildMonthView(
         year,
         now,
         lateFee,
-        onTimeDiscountCents
+        onTimeDiscountCents,
+        pricing
       );
       if (chargeView) views.push(chargeView);
     }
@@ -276,7 +282,8 @@ export function buildNotificationViews(
   allRecords: MonthlyPayment[],
   now: Date = new Date(),
   lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
-  onTimeDiscountCents = 0
+  onTimeDiscountCents = 0,
+  pricing?: PricingSettings | null
 ): NotificationViews {
   const today = parseCivilDate(todayCivil(now))!;
   const overdueItems: StudentPaymentView[] = [];
@@ -287,11 +294,12 @@ export function buildNotificationViews(
       (r) =>
         r.studentId === student.id &&
         student.hasStartedByMonth(r.month, r.year) &&
-        (r.isSettlementCharge || student.isMonthInContract(r.month, r.year))
+        (r.isSettlementCharge ||
+          student.isMonthInContract(r.month, r.year, pricing))
     );
 
     for (const record of studentRecords) {
-      const view = buildView(student, record, record.month, record.year, now, lateFee, onTimeDiscountCents);
+      const view = buildView(student, record, record.month, record.year, now, lateFee, onTimeDiscountCents, pricing);
       if (!view) continue;
       if (view.computedStatus === "overdue") overdueItems.push(view);
       if (
@@ -310,9 +318,9 @@ export function buildNotificationViews(
     if (
       !hasCurrentRecord &&
       student.hasStartedByMonth(today.month, today.year) &&
-      student.isMonthInContract(today.month, today.year)
+      student.isMonthInContract(today.month, today.year, pricing)
     ) {
-      const view = buildView(student, null, today.month, today.year, now, lateFee, onTimeDiscountCents);
+      const view = buildView(student, null, today.month, today.year, now, lateFee, onTimeDiscountCents, pricing);
       if (view?.computedStatus === "overdue") overdueItems.push(view);
       if (view?.computedStatus === "pending" && view.dueDate === todayCivil(now)) {
         pendingTodayItems.push(view);

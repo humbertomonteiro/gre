@@ -9,6 +9,7 @@ import Modal from "./ui/Modal";
 import SubmitButton from "./ui/SubmitButton";
 import { useClasse } from "../contexts/ClassesContext";
 import { useStudent } from "../contexts/StudentsContext";
+import { usePricingSettings } from "../contexts/PricingSettingsContext";
 import { makeDeleteStudentUseCase } from "@/core/main/factories/student/makeDeleteStudentUseCase";
 import { useToast } from "./feedback/Toast";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
@@ -98,6 +99,7 @@ function DeleteConfirmModal({
 // ─── Card principal ───────────────────────────────────────────────────────────
 
 export default function StudentCard({ student }: { student: Student }) {
+  const { settings: pricingSettings } = usePricingSettings();
   const { classes } = useClasse();
   const { deleteStudent } = useStudent();
   const toast = useToast();
@@ -230,7 +232,7 @@ export default function StudentCard({ student }: { student: Student }) {
               )
             )}
             {(() => {
-              const contract = student.contractInfo();
+              const contract = student.contractInfo(undefined, pricingSettings);
               if (contract.status === "rescindido")
                 return (
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-200 text-slate-700">

@@ -42,7 +42,7 @@ import {
   TerminationFeeSnapshot,
   normalizeTerminationFee,
 } from "../finance/cancellationFee";
-import { BillingMode } from "../pricing/pricing";
+import { BillingMode, PricingSettings } from "../pricing/pricing";
 
 export type ContractDurationMonths = number | null;
 
@@ -103,6 +103,103 @@ export function normalizeSemesterSnapshot(
   };
 }
 
+/**
+ * De onde veio o calendário letivo exibido para um contrato de
+ * parcelas:
+ * - `config`: o semestre foi encontrado na configuração atual da
+ *   escola — o término segue o calendário configurado (editar o
+ *   fim das aulas reflete em todos os contratos do semestre).
+ * - `missing`: a configuração foi informada, mas o semestre do
+ *   contrato não está mais nela — vale o snapshot gravado no
+ *   contrato (fallback de segurança, com aviso na tela).
+ * - `snapshot`: nenhuma configuração foi informada na leitura —
+ *   vale o snapshot gravado, sem aviso.
+ */
+export type SemesterSource = "config" | "missing" | "snapshot";
+
+export interface SemesterResolution {
+  semester: SemesterSnapshot;
+  source: SemesterSource;
+}
+
+/**
+ * Resolve o calendário letivo de um contrato contra a
+ * configuração atual da escola. O casamento é por nome do
+ * semestre + ano de início das aulas (com sobreposição de
+ * período como desempate). Sem casamento, o snapshot gravado no
+ * contrato continua valendo — nenhum contrato perde o término
+ * porque a escola editou a configuração.
+ *
+ * `periodStartDate` protege contra um calendário configurado que
+ * termine antes de o período começar (ex.: semestre encurtado
+ * para antes da entrada do aluno): nesse caso o snapshot vale.
+ */
+export function resolveSemesterSnapshot(
+  snapshot: SemesterSnapshot,
+  pricing?: PricingSettings | null,
+  periodStartDate?: CivilDate
+): SemesterResolution {
+  if (!pricing) return { semester: snapshot, source: "snapshot" };
+  const snapshotStart = parseCivilDate(snapshot.startDate);
+  const byName = pricing.semesters.filter(
+    (candidate) =>
+      candidate.name.trim().toLowerCase() ===
+      snapshot.name.trim().toLowerCase()
+  );
+  const match =
+    byName.find(
+      (candidate) =>
+        snapshotStart !== null &&
+        parseCivilDate(candidate.startDate)?.year === snapshotStart.year
+    ) ??
+    byName.find(
+      (candidate) =>
+        compareCivilDates(snapshot.startDate, candidate.startDate) >= 0 &&
+        compareCivilDates(snapshot.startDate, candidate.endDate) <= 0
+    ) ??
+    byName.find(
+      (candidate) =>
+        compareCivilDates(candidate.startDate, snapshot.startDate) >= 0 &&
+        compareCivilDates(candidate.startDate, snapshot.endDate) <= 0
+    );
+  if (!match) return { semester: snapshot, source: "missing" };
+  if (
+    periodStartDate &&
+    compareCivilDates(match.endDate, periodStartDate) < 0
+  ) {
+    return { semester: snapshot, source: "missing" };
+  }
+  const note = match.note?.trim().slice(0, 200) ?? "";
+  return {
+    semester: {
+      name: match.name,
+      startDate: match.startDate,
+      endDate: match.endDate,
+      ...(note ? { note } : {}),
+    },
+    source: "config",
+  };
+}
+
+/**
+ * Nº de parcelas de um período resolvido: o gravado no contrato,
+ * ajustado pela diferença de meses entre o calendário resolvido
+ * e o snapshot (editar o fim das aulas de 15/07 para 16/07 não
+ * muda a contagem; estender o semestre por um mês acrescenta a
+ * parcela desse mês).
+ */
+function resolvedInstallments(
+  stored: number | null,
+  periodStartDate: CivilDate,
+  snapshot: SemesterSnapshot,
+  resolved: SemesterSnapshot
+): number {
+  const resolvedMonths = periodInstallments(periodStartDate, resolved.endDate);
+  if (stored === null) return resolvedMonths;
+  const snapshotMonths = periodInstallments(periodStartDate, snapshot.endDate);
+  return Math.max(1, stored + (resolvedMonths - snapshotMonths));
+}
+
 export interface ContractRenewal {
   /** Data civil em que a renovação foi registrada. */
   renewedAt: CivilDate;
@@ -156,6 +253,8 @@ export interface ContractPeriod {
   installments: number;
   entryKind: ContractEntryKind;
   semester: SemesterSnapshot;
+  /** O calendário veio da configuração atual ou do snapshot gravado? */
+  semesterSource: SemesterSource;
 }
 
 export interface ContractInfo {
@@ -176,6 +275,13 @@ export interface ContractInfo {
   billingMode: BillingMode;
   /** Semestre do período vigente (modo parcelas; null em mensalidades). */
   semester: SemesterSnapshot | null;
+  /**
+   * Origem do calendário do período vigente: `config` (segue a
+   * configuração atual da escola), `missing` (semestre fora da
+   * configuração — vale o snapshot, com aviso) ou `snapshot`
+   * (leitura sem configuração). Null em mensalidades.
+   */
+  semesterSource: SemesterSource | null;
   /** Parcelas do período vigente (modo parcelas). */
   installments: number | null;
   /** Entrada do período vigente (modo parcelas). */
@@ -258,16 +364,48 @@ export function recomputeContractEnd(
 }
 
 /**
+ * Origem de um calendário já resolvido: sem configuração na
+ * leitura é `snapshot`; com configuração, é `config` quando o
+ * calendário coincide com um semestre configurado e `missing`
+ * quando o snapshot gravado não encontra o semestre.
+ */
+function semesterSourceFor(
+  semester: SemesterSnapshot,
+  pricing?: PricingSettings | null
+): SemesterSource {
+  if (!pricing) return "snapshot";
+  const found = pricing.semesters.some(
+    (candidate) =>
+      candidate.name.trim().toLowerCase() ===
+        semester.name.trim().toLowerCase() &&
+      candidate.startDate === semester.startDate &&
+      candidate.endDate === semester.endDate
+  );
+  return found ? "config" : "missing";
+}
+
+/**
  * Períodos de cobrança de um contrato de parcelas: o período
  * inicial (início do contrato → fim do semestre) e um por
  * renovação com semestre. Renovações sem semestre (legado) não
  * criam período. Retorna [] fora do modo parcelas.
+ *
+ * Com `pricing`, o calendário de cada período é resolvido contra
+ * a configuração atual da escola: editar o fim das aulas do
+ * semestre reflete no término e nas parcelas de todos os
+ * contratos daquele semestre.
  */
 export function contractPeriods(
   fields: ContractFields,
-  supportStartDate: CivilDate
+  supportStartDate: CivilDate,
+  pricing?: PricingSettings | null
 ): ContractPeriod[] {
-  const normalized = normalizeContractFields(fields, supportStartDate);
+  const normalized = normalizeContractFields(
+    fields,
+    supportStartDate,
+    undefined,
+    pricing
+  );
   if (normalized.contractBillingMode !== "parcelas-semestre") return [];
   const semester = normalized.contractSemester;
   if (!semester) return [];
@@ -281,6 +419,7 @@ export function contractPeriods(
         periodInstallments(normalized.contractStartDate, semester.endDate),
       entryKind: normalized.contractEntryKind,
       semester,
+      semesterSource: semesterSourceFor(semester, pricing),
     },
   ];
   for (const renewal of normalized.contractRenewals) {
@@ -300,6 +439,7 @@ export function contractPeriods(
         ? renewal.entryKind
         : "antigo",
       semester: renewalSemester,
+      semesterSource: semesterSourceFor(renewalSemester, pricing),
     });
   }
   return periods;
@@ -334,9 +474,10 @@ export function installmentInfoFor(
   fields: ContractFields,
   supportStartDate: CivilDate,
   month: number,
-  year: number
+  year: number,
+  pricing?: PricingSettings | null
 ): InstallmentInfo | null {
-  const periods = contractPeriods(fields, supportStartDate);
+  const periods = contractPeriods(fields, supportStartDate, pricing);
   const period = periodForCompetence(periods, month, year);
   if (!period) return null;
   const index =
@@ -413,12 +554,15 @@ export function deriveContractStatus(
 /**
  * Normaliza os campos de contrato de um documento/DTO: preenche os
  * padrões de alunos antigos (indefinido desde o início do
- * atendimento), recalcula o término e o status gravado.
+ * atendimento), recalcula o término e o status gravado. Com
+ * `pricing`, o calendário letivo dos contratos de parcelas é
+ * resolvido contra a configuração atual da escola.
  */
 export function normalizeContractFields(
   fields: ContractFields,
   supportStartDate: CivilDate,
-  today: CivilDate = todayCivil()
+  today: CivilDate = todayCivil(),
+  pricing?: PricingSettings | null
 ): Required<ContractFields> {
   const startDate = isCivilDate(fields.contractStartDate)
     ? fields.contractStartDate
@@ -456,21 +600,58 @@ export function normalizeContractFields(
 
   // Modo parcelas exige semestre válido; sem ele, o contrato é
   // lido como mensalidades (defensivo contra documentos parciais).
-  const semester = normalizeSemesterSnapshot(fields.contractSemester);
+  const semesterSnapshot = normalizeSemesterSnapshot(fields.contractSemester);
   const billingMode: BillingMode =
-    fields.contractBillingMode === "parcelas-semestre" && semester
+    fields.contractBillingMode === "parcelas-semestre" && semesterSnapshot
       ? "parcelas-semestre"
       : "mensalidades";
-  const installments =
-    billingMode === "parcelas-semestre"
-      ? (normalizeInstallments(fields.contractInstallments) ??
-        periodInstallments(startDate, semester!.endDate))
-      : null;
   const entryKind: ContractEntryKind = isContractEntryKind(
     fields.contractEntryKind
   )
     ? fields.contractEntryKind
     : "entrante";
+
+  // O calendário letivo segue a configuração atual da escola:
+  // com `pricing`, o semestre gravado no contrato é resolvido
+  // contra os semestres configurados (editar o fim das aulas
+  // reflete em todos os contratos do semestre). Sem casamento,
+  // o snapshot gravado continua valendo.
+  let semester = semesterSnapshot;
+  let installments: number | null = null;
+  if (billingMode === "parcelas-semestre" && semesterSnapshot) {
+    const resolution = resolveSemesterSnapshot(
+      semesterSnapshot,
+      pricing,
+      startDate
+    );
+    semester = resolution.semester;
+    installments = resolvedInstallments(
+      normalizeInstallments(fields.contractInstallments),
+      startDate,
+      semesterSnapshot,
+      semester
+    );
+    for (const renewal of renewals) {
+      const renewalSnapshot = normalizeSemesterSnapshot(renewal.semester);
+      if (!renewalSnapshot) continue;
+      const renewalStart =
+        renewal.periodStartDate && isCivilDate(renewal.periodStartDate)
+          ? renewal.periodStartDate
+          : renewalSnapshot.startDate;
+      const renewalResolution = resolveSemesterSnapshot(
+        renewalSnapshot,
+        pricing,
+        renewalStart
+      );
+      renewal.semester = renewalResolution.semester;
+      renewal.installments = resolvedInstallments(
+        normalizeInstallments(renewal.installments),
+        renewalStart,
+        renewalSnapshot,
+        renewalResolution.semester
+      );
+    }
+  }
 
   // No modo parcelas o término é o fim das aulas do semestre do
   // último período — nunca "início + meses" escorregando para o
@@ -521,9 +702,15 @@ export function normalizeContractFields(
 export function contractInfoOf(
   fields: ContractFields,
   supportStartDate: CivilDate,
-  today: CivilDate = todayCivil()
+  today: CivilDate = todayCivil(),
+  pricing?: PricingSettings | null
 ): ContractInfo {
-  const normalized = normalizeContractFields(fields, supportStartDate, today);
+  const normalized = normalizeContractFields(
+    fields,
+    supportStartDate,
+    today,
+    pricing
+  );
   const status = normalized.contractStatus;
   const notStarted =
     status !== "rescindido" &&
@@ -532,7 +719,7 @@ export function contractInfoOf(
     normalized.contractEndDate && status !== "rescindido"
       ? diffDaysCivil(normalized.contractEndDate, today)
       : null;
-  const periods = contractPeriods(normalized, supportStartDate);
+  const periods = contractPeriods(normalized, supportStartDate, pricing);
   const currentPeriod = periods[periods.length - 1] ?? null;
   return {
     durationMonths: normalized.contractDurationMonths,
@@ -552,6 +739,13 @@ export function contractInfoOf(
     notStarted,
     billingMode: normalized.contractBillingMode,
     semester: currentPeriod?.semester ?? normalized.contractSemester,
+    semesterSource:
+      normalized.contractBillingMode === "parcelas-semestre"
+        ? (currentPeriod?.semesterSource ??
+          (normalized.contractSemester
+            ? semesterSourceFor(normalized.contractSemester, pricing)
+            : null))
+        : null,
     installments: currentPeriod?.installments ?? normalized.contractInstallments,
     entryKind: currentPeriod?.entryKind ?? normalized.contractEntryKind,
     periods,
@@ -567,9 +761,15 @@ export function isMonthInContract(
   fields: ContractFields,
   supportStartDate: CivilDate,
   month: number,
-  year: number
+  year: number,
+  pricing?: PricingSettings | null
 ): boolean {
-  const normalized = normalizeContractFields(fields, supportStartDate);
+  const normalized = normalizeContractFields(
+    fields,
+    supportStartDate,
+    undefined,
+    pricing
+  );
   const key = monthKey(year, month);
   if (key < monthKeyOf(normalized.contractStartDate)) return false;
 
@@ -579,7 +779,7 @@ export function isMonthInContract(
   // No modo parcelas a competência precisa estar num período
   // letivo: meses de intervalo entre semestres não têm parcela.
   if (normalized.contractBillingMode === "parcelas-semestre") {
-    const periods = contractPeriods(normalized, supportStartDate);
+    const periods = contractPeriods(normalized, supportStartDate, pricing);
     if (!periodForCompetence(periods, month, year)) return false;
   }
   return true;
@@ -604,9 +804,15 @@ export function renewContractFields(
   supportStartDate: CivilDate,
   durationMonths: ContractDurationMonths,
   today: CivilDate = todayCivil(),
-  semesterInput?: RenewSemesterInput
+  semesterInput?: RenewSemesterInput,
+  pricing?: PricingSettings | null
 ): Required<ContractFields> {
-  const normalized = normalizeContractFields(fields, supportStartDate, today);
+  const normalized = normalizeContractFields(
+    fields,
+    supportStartDate,
+    today,
+    pricing
+  );
   const wasTerminated = normalized.contractTerminatedAt !== null;
   const previousEndDate = normalized.contractEndDate;
 
@@ -717,9 +923,15 @@ export function terminateContractFields(
   terminatedAt: CivilDate,
   reason?: string | null,
   today: CivilDate = todayCivil(),
-  terminationFee?: TerminationFeeSnapshot | null
+  terminationFee?: TerminationFeeSnapshot | null,
+  pricing?: PricingSettings | null
 ): Required<ContractFields> {
-  const normalized = normalizeContractFields(fields, supportStartDate, today);
+  const normalized = normalizeContractFields(
+    fields,
+    supportStartDate,
+    today,
+    pricing
+  );
   return {
     ...normalized,
     contractTerminatedAt: terminatedAt,

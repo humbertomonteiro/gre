@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useUser } from "@/app/contexts/UserContext";
 import { useStudent } from "@/app/contexts/StudentsContext";
+import { usePricingSettings } from "@/app/contexts/PricingSettingsContext";
 import { useClasse } from "@/app/contexts/ClassesContext";
 import { useTransactions } from "@/app/contexts/TransactionContext";
 import {
@@ -129,6 +130,7 @@ export default function DashboardPage() {
     loadError: studentsError,
     refresh: refreshStudents,
   } = useStudent();
+  const { settings: pricingSettings } = usePricingSettings();
   const {
     classes,
     isLoading: classesLoading,
@@ -171,7 +173,7 @@ export default function DashboardPage() {
   const pagamentosProximos = students
     .filter((s) => {
       if (!s.hasStartedByMonth(todayParts.month, todayParts.year)) return false;
-      if (!s.isMonthInContract(todayParts.month, todayParts.year)) return false;
+      if (!s.isMonthInContract(todayParts.month, todayParts.year, pricingSettings)) return false;
       const diff = s.paymentDay - today;
       return diff >= 0 && diff <= 7;
     })
@@ -184,7 +186,7 @@ export default function DashboardPage() {
     .filter(
       (s) =>
         s.hasStartedByMonth(todayParts.month, todayParts.year) &&
-        s.isMonthInContract(todayParts.month, todayParts.year)
+        s.isMonthInContract(todayParts.month, todayParts.year, pricingSettings)
     )
     .reduce((s, st) => s + st.monthlyPaymentCents, 0);
 
@@ -207,7 +209,7 @@ export default function DashboardPage() {
   // Contratos vencendo em até 30 dias ou vencidos sem renovação:
   // contrato vencido não gera cobrança (cobrança baseada no contrato).
   const contratosAtencao = students.filter(
-    (s) => s.contractInfo().needsAttention
+    (s) => s.contractInfo(undefined, pricingSettings).needsAttention
   );
 
   return (
@@ -286,7 +288,7 @@ export default function DashboardPage() {
             </span>{" "}
             {contratosAtencao
               .map((s) => {
-                const info = s.contractInfo();
+                const info = s.contractInfo(undefined, pricingSettings);
                 return info.status === "vencido"
                   ? `${s.name} (vencido em ${formatCivilDateBR(info.endDate!)})`
                   : `${s.name} (vence em ${info.daysToEnd} dia${info.daysToEnd === 1 ? "" : "s"})`;
