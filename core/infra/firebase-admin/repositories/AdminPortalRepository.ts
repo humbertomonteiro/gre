@@ -15,6 +15,14 @@ import type {
   PortalTokenRecord,
 } from "@/core/application/portal/portalRepository";
 import { normalizePricingPlan } from "@/core/application/pricing/pricing";
+import {
+  ContractRenewal,
+  normalizeSemesterSnapshot,
+} from "@/core/application/contract/contract";
+import {
+  normalizeAppliedPromoDiscounts,
+  normalizePromoDiscounts,
+} from "@/core/application/pricing/promotionalDiscounts";
 
 /**
  * Persistência da Área do Responsável via Admin SDK (somente
@@ -86,6 +94,23 @@ function toStudentRecord(
       typeof data.contractTerminatedAt === "string"
         ? data.contractTerminatedAt
         : null,
+    contractBillingMode:
+      typeof data.contractBillingMode === "string"
+        ? data.contractBillingMode
+        : null,
+    contractSemester: normalizeSemesterSnapshot(data.contractSemester),
+    contractInstallments:
+      typeof data.contractInstallments === "number"
+        ? data.contractInstallments
+        : null,
+    contractEntryKind:
+      typeof data.contractEntryKind === "string"
+        ? data.contractEntryKind
+        : null,
+    contractRenewals: Array.isArray(data.contractRenewals)
+      ? (data.contractRenewals as ContractRenewal[])
+      : [],
+    promotionalDiscounts: normalizePromoDiscounts(data.promotionalDiscounts),
     pricingPlan: normalizePricingPlan(data.pricingPlan),
   };
 }
@@ -127,6 +152,18 @@ function toPaymentRecord(
     overdueSinceDate:
       dateField(data.overdueSinceDate) ?? dateField(data.overdueSince),
     discountCents: cents(data.discountCents, undefined),
+    promoDiscountCents: cents(data.promoDiscountCents, undefined),
+    promoDiscountsApplied: normalizeAppliedPromoDiscounts(
+      data.promoDiscountsApplied
+    ),
+    installmentIndex:
+      typeof data.installmentIndex === "number"
+        ? data.installmentIndex
+        : undefined,
+    installmentTotal:
+      typeof data.installmentTotal === "number"
+        ? data.installmentTotal
+        : undefined,
     kind: typeof data.kind === "string" ? data.kind : undefined,
     label: typeof data.label === "string" ? data.label : undefined,
   };

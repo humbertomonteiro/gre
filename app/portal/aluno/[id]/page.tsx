@@ -152,9 +152,33 @@ export default function PortalAlunoPage() {
               : ""}
           </p>
           <p className="mt-1">
-            Mensalidade de {formatCents(contract.monthlyPaymentCents)} com
-            vencimento todo dia {contract.paymentDay}.
+            {contract.isInstallments
+              ? `${contract.installments} ${contract.installments === 1 ? "parcela" : "parcelas"} de ${formatCents(contract.monthlyPaymentCents)}, com vencimento todo dia ${contract.paymentDay} (a primeira parcela do aluno entrante vence no primeiro dia de aula).`
+              : `Mensalidade de ${formatCents(contract.monthlyPaymentCents)} com vencimento todo dia ${contract.paymentDay}.`}
           </p>
+          {contract.isInstallments && contract.semester && (
+            <p className="mt-1">
+              {contract.semester.name}: aulas de{" "}
+              {formatDateBR(contract.semester.startDate)} a{" "}
+              {formatDateBR(contract.semester.endDate)}.
+              {contract.semester.note ? ` ${contract.semester.note}` : ""}
+            </p>
+          )}
+          {contract.promoDiscounts.length > 0 && (
+            <div className="mt-2">
+              <p className="font-medium text-slate-900">
+                Descontos concedidos:
+              </p>
+              <ul className="mt-1 list-disc pl-5">
+                {contract.promoDiscounts.map((discount, index) => (
+                  <li key={index}>
+                    {discount.description} — {discount.valueLabel} (
+                    {discount.scopeLabel})
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <Link
             href={`/portal/aluno/${student.id}/documentos`}
             className="mt-2 inline-flex items-center gap-2 min-h-11 px-2 text-blue-700 hover:underline"
@@ -223,13 +247,27 @@ export default function PortalAlunoPage() {
                   <p className="font-medium text-slate-900">
                     {payment.isSettlementCharge
                       ? (payment.label ?? "Acerto de rescisão")
-                      : competenceLabel(payment.month, payment.year)}
+                      : payment.installmentLabel
+                        ? `${payment.installmentLabel} — ${competenceLabel(payment.month, payment.year)}`
+                        : competenceLabel(payment.month, payment.year)}
                   </p>
                   <StatusBadge payment={payment} />
                 </div>
+                {payment.promoDiscounts.length > 0 && (
+                  <p className="mt-1 text-sm text-emerald-700">
+                    {payment.promoDiscounts
+                      .map(
+                        (line) =>
+                          `${line.description}: − ${formatCents(line.amountCents)}`
+                      )
+                      .join(" · ")}
+                  </p>
+                )}
                 <p className="mt-1 text-sm text-slate-600">
                   Vencimento em {formatDateBR(payment.dueDate)} · valor{" "}
-                  {formatCents(payment.expectedValueCents)}
+                  {payment.promoDiscountCents > 0
+                    ? formatCents(payment.netValueCents)
+                    : formatCents(payment.expectedValueCents)}
                   {payment.status === "overdue"
                     ? ` · atualizado ${formatCents(payment.amountDueCents)}`
                     : (payment.status === "pending" ||

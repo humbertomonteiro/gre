@@ -19,6 +19,9 @@ interface ReceiptView {
   expectedValueCents: number;
   discountCents: number;
   isSettlementCharge: boolean;
+  installmentLabel: string | null;
+  promoDiscountCents: number;
+  promoDiscounts: Array<{ description: string; amountCents: number }>;
 }
 
 /** Recibo imprimível de uma mensalidade paga. */
@@ -78,7 +81,11 @@ export default function PortalReciboPage() {
           </div>
           <div>
             <dt className="text-sm text-slate-500">Competência</dt>
-            <dd className="font-medium">{receipt.competenceLabel}</dd>
+            <dd className="font-medium">
+              {receipt.installmentLabel
+                ? `${receipt.installmentLabel} — ${receipt.competenceLabel}`
+                : receipt.competenceLabel}
+            </dd>
           </div>
           <div>
             <dt className="text-sm text-slate-500">Vencimento</dt>
@@ -88,24 +95,51 @@ export default function PortalReciboPage() {
             <dt className="text-sm text-slate-500">Data do pagamento</dt>
             <dd className="font-medium">{formatDateBR(receipt.paidAtDate)}</dd>
           </div>
-          {!receipt.isSettlementCharge && receipt.discountCents > 0 && (
-            <>
-              <div>
-                <dt className="text-sm text-slate-500">Mensalidade</dt>
-                <dd className="font-medium">
-                  {formatCents(receipt.expectedValueCents)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-sm text-slate-500">
-                  Desconto de pontualidade
-                </dt>
-                <dd className="font-medium">
-                  − {formatCents(receipt.discountCents)}
-                </dd>
-              </div>
-            </>
-          )}
+          {!receipt.isSettlementCharge &&
+            (receipt.discountCents > 0 || receipt.promoDiscountCents > 0) && (
+              <>
+                <div>
+                  <dt className="text-sm text-slate-500">
+                    {receipt.installmentLabel
+                      ? "Valor da parcela"
+                      : "Mensalidade"}
+                  </dt>
+                  <dd className="font-medium">
+                    {formatCents(receipt.expectedValueCents)}
+                  </dd>
+                </div>
+                {receipt.promoDiscounts.map((line, index) => (
+                  <div key={index}>
+                    <dt className="text-sm text-slate-500">
+                      {line.description}
+                    </dt>
+                    <dd className="font-medium">
+                      − {formatCents(line.amountCents)}
+                    </dd>
+                  </div>
+                ))}
+                {receipt.promoDiscountCents > 0 && (
+                  <div>
+                    <dt className="text-sm text-slate-500">Valor líquido</dt>
+                    <dd className="font-medium">
+                      {formatCents(
+                        receipt.expectedValueCents - receipt.promoDiscountCents
+                      )}
+                    </dd>
+                  </div>
+                )}
+                {receipt.discountCents > 0 && (
+                  <div>
+                    <dt className="text-sm text-slate-500">
+                      Desconto de pontualidade
+                    </dt>
+                    <dd className="font-medium">
+                      − {formatCents(receipt.discountCents)}
+                    </dd>
+                  </div>
+                )}
+              </>
+            )}
           <div>
             <dt className="text-sm text-slate-500">Valor recebido</dt>
             <dd className="text-lg font-semibold">{receipt.amountLabel}</dd>
@@ -117,7 +151,9 @@ export default function PortalReciboPage() {
           referente{" "}
           {receipt.isSettlementCharge
             ? "ao acerto de rescisão"
-            : `à mensalidade de ${receipt.competenceLabel}`}{" "}
+            : receipt.installmentLabel
+              ? `à ${receipt.installmentLabel.toLowerCase()} (${receipt.competenceLabel})`
+              : `à mensalidade de ${receipt.competenceLabel}`}{" "}
           do aluno{" "}
           {receipt.studentName}.
         </p>

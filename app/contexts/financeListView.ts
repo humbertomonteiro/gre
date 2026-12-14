@@ -146,7 +146,10 @@ export function summarizeFinanceMonth(
     previstoCents += view.expectedValueCents;
     if (view.computedStatus === "paid") {
       recebidoCents += view.payment?.paidValueCents ?? view.expectedValueCents;
-      descontosCents += view.payment?.discountCents ?? 0;
+      // Descontos concedidos: pontualidade + promocionais.
+      descontosCents +=
+        (view.payment?.discountCents ?? 0) +
+        (view.payment?.promoDiscountCents ?? 0);
     } else if (view.computedStatus === "overdue") {
       atrasadoCents += view.amountDueCents;
       atrasadosCount += 1;

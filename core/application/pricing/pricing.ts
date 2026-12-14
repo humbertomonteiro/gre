@@ -17,15 +17,40 @@
 import { isValidCents } from "../money/money";
 import {
   CivilDate,
+  civilDateFromParts,
+  compareCivilDates,
+  isCivilDate,
+  lastDayOfMonth,
   monthIndex,
   monthKeyOf,
   parseCivilDate,
+  todayCivil,
 } from "../dates/civilDate";
 
+/**
+ * Modo de cobrança da escola:
+ * - `mensalidades`: comportamento histórico — contrato por meses
+ *   corridos a partir do início.
+ * - `parcelas-semestre`: o contrato segue o calendário letivo do
+ *   semestre (início/fim das aulas) e é cobrado em parcelas
+ *   mensais dentro desse período; as faixas da tabela contam
+ *   parcelas, não meses corridos.
+ */
+export type BillingMode = "mensalidades" | "parcelas-semestre";
+
+export const BILLING_MODE_LABELS: Record<BillingMode, string> = {
+  mensalidades: "Mensalidades por mês civil",
+  "parcelas-semestre": "Parcelas por semestre letivo",
+};
+
+export function isBillingMode(value: unknown): value is BillingMode {
+  return value === "mensalidades" || value === "parcelas-semestre";
+}
+
 export interface PricingTier {
-  /** Duração do contrato em meses (1–24). */
+  /** Duração do contrato em meses — ou nº de parcelas, no modo parcelas (1–24). */
   months: number;
-  /** Mensalidade da faixa, em centavos inteiros. */
+  /** Mensalidade (ou valor da parcela) da faixa, em centavos inteiros. */
   monthlyCents: number;
 }
 
@@ -42,6 +67,12 @@ export interface PricingSemester {
   startMonth: number;
   /** Último mês do semestre (1–12). */
   endMonth: number;
+  /** Início das aulas do semestre (calendário letivo, modo parcelas). */
+  startDate: CivilDate;
+  /** Fim das aulas do semestre (calendário letivo, modo parcelas). */
+  endDate: CivilDate;
+  /** Observação do calendário (ex.: colônia de férias após o fim das aulas). */
+  note: string;
   levels: PricingLevel[];
 }
 
@@ -54,6 +85,8 @@ export interface ContractClause {
 
 export interface PricingSettings {
   userId: string;
+  /** Modo de cobrança da escola (padrão: mensalidades). */
+  billingMode: BillingMode;
   semesters: PricingSemester[];
   /** Desconto de pontualidade em centavos (pagamento até o vencimento). */
   onTimeDiscountCents: number;
@@ -101,9 +134,15 @@ export const DEFAULT_CONTRACT_CLAUSES: ContractClause[] = [
   },
 ];
 
-export function defaultPricingSettings(userId: string): PricingSettings {
+export const MAX_SEMESTER_NOTE_LENGTH = 200;
+
+export function defaultPricingSettings(
+  userId: string,
+  year: number = parseCivilDate(todayCivil())?.year ?? 2026
+): PricingSettings {
   return {
     userId,
+    billingMode: "mensalidades",
     onTimeDiscountCents: DEFAULT_ON_TIME_DISCOUNT_CENTS,
     contractClauses: structuredClone(DEFAULT_CONTRACT_CLAUSES),
     semesters: [
@@ -111,6 +150,10 @@ export function defaultPricingSettings(userId: string): PricingSettings {
         name: "1º semestre",
         startMonth: 1,
         endMonth: 7,
+        startDate: civilDateFromParts(year, 1, 18),
+        endDate: civilDateFromParts(year, 7, 15),
+        note: "Julho: aulas até 15/07; após essa data, colônia de férias.",
+
         levels: [
           {
             name: "Educação Infantil",
@@ -132,6 +175,9 @@ export function defaultPricingSettings(userId: string): PricingSettings {
         name: "2º semestre",
         startMonth: 8,
         endMonth: 12,
+        startDate: civilDateFromParts(year, 8, 1),
+        endDate: civilDateFromParts(year, 12, 15),
+        note: "",
         levels: [
           {
             name: "Educação Infantil",
@@ -207,16 +253,48 @@ function normalizeLevels(raw: unknown): PricingLevel[] {
 function normalizeSemesters(raw: unknown): PricingSemester[] {
   if (!Array.isArray(raw)) return [];
   const semesters: PricingSemester[] = [];
+  const currentYear = parseCivilDate(todayCivil())?.year ?? 2026;
   for (const item of raw.slice(0, MAX_PRICING_SEMESTERS)) {
     if (!item || typeof item !== "object") continue;
     const data = item as Record<string, unknown>;
     const name = typeof data.name === "string" ? data.name.trim() : "";
     if (!name || name.length > 80) continue;
-    if (!isMonth(data.startMonth) || !isMonth(data.endMonth)) continue;
+
+    // Calendário letivo: datas civis válidas com fim ≥ início. Sem
+    // datas (documentos antigos), derivam dos meses no ano
+    // corrente — a tela de configurações mostra e permite ajustar.
+    const hasDates =
+      isCivilDate(data.startDate) &&
+      isCivilDate(data.endDate) &&
+      compareCivilDates(data.endDate, data.startDate) >= 0;
+    let startDate: CivilDate;
+    let endDate: CivilDate;
+    if (hasDates) {
+      startDate = data.startDate as CivilDate;
+      endDate = data.endDate as CivilDate;
+    } else {
+      if (!isMonth(data.startMonth) || !isMonth(data.endMonth)) continue;
+      startDate = civilDateFromParts(currentYear, data.startMonth, 1);
+      endDate = civilDateFromParts(
+        currentYear,
+        data.endMonth,
+        lastDayOfMonth(currentYear, data.endMonth)
+      );
+      if (compareCivilDates(endDate, startDate) < 0) continue;
+    }
+    const startParts = parseCivilDate(startDate)!;
+    const endParts = parseCivilDate(endDate)!;
+    const note =
+      typeof data.note === "string"
+        ? data.note.trim().slice(0, MAX_SEMESTER_NOTE_LENGTH)
+        : "";
     semesters.push({
       name,
-      startMonth: data.startMonth,
-      endMonth: data.endMonth,
+      startMonth: startParts.month,
+      endMonth: endParts.month,
+      startDate,
+      endDate,
+      note,
       levels: normalizeLevels(data.levels),
     });
   }
@@ -255,6 +333,9 @@ export function normalizePricingSettings(
   const semesters = normalizeSemesters(data.semesters);
   return {
     userId,
+    billingMode: isBillingMode(data.billingMode)
+      ? data.billingMode
+      : defaults.billingMode,
     semesters: semesters.length > 0 ? semesters : defaults.semesters,
     onTimeDiscountCents: isValidCents(data.onTimeDiscountCents)
       ? (data.onTimeDiscountCents as number)
@@ -317,6 +398,10 @@ export interface PriceSuggestion {
   months: number;
   monthlyCents: number;
   tiers: PricingTier[];
+  /** Calendário letivo do semestre sugerido (modo parcelas). */
+  semesterStartDate: CivilDate;
+  semesterEndDate: CivilDate;
+  semesterNote: string;
 }
 
 /**
@@ -345,6 +430,94 @@ export function suggestMonthlyCents(
     months,
     monthlyCents: found.monthlyCents,
     tiers: level.tiers,
+    semesterStartDate: semester.startDate,
+    semesterEndDate: semester.endDate,
+    semesterNote: semester.note,
+  };
+}
+
+// ── Calendário letivo e parcelas (modo parcelas-semestre) ───────────────────
+
+/**
+ * Semestre letivo de uma entrada: o que contém a data; se a
+ * entrada é anterior a todos (pré-matrícula para o próximo
+ * semestre), o próximo a começar; null se a entrada é posterior
+ * ao fim de todos os semestres configurados.
+ */
+export function semesterForEntry(
+  settings: PricingSettings,
+  entryDate: CivilDate
+): PricingSemester | null {
+  const containing = settings.semesters.find(
+    (semester) =>
+      compareCivilDates(entryDate, semester.startDate) >= 0 &&
+      compareCivilDates(entryDate, semester.endDate) <= 0
+  );
+  if (containing) return containing;
+  const upcoming = settings.semesters
+    .filter((semester) => compareCivilDates(semester.startDate, entryDate) > 0)
+    .sort((a, b) => compareCivilDates(a.startDate, b.startDate));
+  return upcoming[0] ?? null;
+}
+
+/**
+ * Parcelas restantes de um semestre a partir da entrada: meses do
+ * mês de entrada (ou do início das aulas, se a entrada é
+ * anterior) até o mês do fim das aulas, inclusive. Entrada após
+ * o fim = 0. O mês final parcial conta como parcela cheia.
+ */
+export function installmentsRemaining(
+  semester: PricingSemester,
+  entryDate: CivilDate
+): number {
+  const entry = parseCivilDate(entryDate);
+  const start = parseCivilDate(semester.startDate);
+  const end = parseCivilDate(semester.endDate);
+  if (!entry || !start || !end) return 0;
+  const firstKey = Math.max(
+    monthIndex(entry.year, entry.month),
+    monthIndex(start.year, start.month)
+  );
+  const lastKey = monthIndex(end.year, end.month);
+  return Math.max(0, lastKey - firstKey + 1);
+}
+
+/** Total de parcelas de um semestre inteiro (início → fim das aulas). */
+export function semesterInstallmentsTotal(semester: PricingSemester): number {
+  return installmentsRemaining(semester, semester.startDate);
+}
+
+/**
+ * Valor da parcela sugerido pela tabela para (entrada, nível, nº
+ * de parcelas) no modo parcelas: o semestre é o do calendário
+ * letivo da entrada e a faixa é o nº de parcelas contratadas.
+ */
+export function suggestInstallmentCents(
+  settings: PricingSettings,
+  entryDate: CivilDate,
+  levelName: string,
+  installments: number
+): PriceSuggestion | null {
+  const semester = semesterForEntry(settings, entryDate);
+  if (!semester) return null;
+  const level = semester.levels.find(
+    (candidate) =>
+      candidate.name.toLowerCase() === levelName.trim().toLowerCase()
+  );
+  if (!level) return null;
+  const found = level.tiers.find(
+    (candidate) => candidate.months === installments
+  );
+  if (!found) return null;
+  return {
+    semesterName: semester.name,
+    level: level.name,
+    months: installments,
+    monthlyCents: found.monthlyCents,
+    tiers: level.tiers,
+    semesterStartDate: semester.startDate,
+    semesterEndDate: semester.endDate,
+    semesterNote: semester.note,
   };
 }
 

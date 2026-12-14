@@ -32,6 +32,10 @@ import {
   LateFeeConfig,
   lateFeePerMonthCents,
 } from "../../application/finance/financeSettings";
+import {
+  AppliedPromoDiscount,
+  normalizeAppliedPromoDiscounts,
+} from "../../application/pricing/promotionalDiscounts";
 
 /** Multa padrão por mês de atraso (centavos): R$ 20,00 — vale quando o dono não configurou outra regra. */
 export const LATE_FEE_PER_MONTH_CENTS = DEFAULT_LATE_FEE_CONFIG.fixedCents;
@@ -85,18 +89,18 @@ export class MonthlyPayment {
         : (normalizeMoneyToCents(props.paidValueCents, props.paidValue) ??
           Number.NaN);
 
-    // O vencimento regular é dueDateFor(ano, mês, dueDay); no mês
-    // de início do aluno ele pode ser posterior (o próprio dia de
-    // início, quando o aluno começa depois do dia de vencimento).
-    // Aceita qualquer data civil da competência que não seja
-    // anterior ao vencimento regular.
+    // O vencimento regular é dueDateFor(ano, mês, dueDay), mas ele
+    // pode diferir dentro da competência: no mês de início ele é
+    // posterior (o próprio dia de início) e, no modo parcelas, a
+    // primeira parcela do entrante vence no primeiro dia de aula
+    // (anterior ao dia de vencimento). Aceita qualquer data civil
+    // da competência; fora dela, cai para o vencimento regular.
     const regularDueDate = dueDateFor(props.year, props.month, props.dueDay);
     const dueParts = parseCivilDate(props.dueDate);
     const dueDate =
       dueParts &&
       dueParts.year === props.year &&
-      dueParts.month === props.month &&
-      compareCivilDates(props.dueDate, regularDueDate) >= 0
+      dueParts.month === props.month
         ? props.dueDate
         : regularDueDate;
 
@@ -118,11 +122,37 @@ export class MonthlyPayment {
     const paymentMethod = MonthlyPayment.normalizePaymentMethod(
       props.paymentMethod
     );
+    // Demonstrativo promocional gravado no pagamento (snapshot).
+    const promoDiscountsApplied = normalizeAppliedPromoDiscounts(
+      props.promoDiscountsApplied
+    );
+    const promoDiscountCents =
+      props.promoDiscountCents !== undefined &&
+      isValidCents(props.promoDiscountCents)
+        ? props.promoDiscountCents
+        : promoDiscountsApplied.length > 0
+          ? promoDiscountsApplied.reduce((sum, item) => sum + item.amountCents, 0)
+          : undefined;
+    const installmentIndex = MonthlyPayment.normalizeInstallmentPart(
+      props.installmentIndex
+    );
+    const installmentTotal = MonthlyPayment.normalizeInstallmentPart(
+      props.installmentTotal
+    );
+    const hasInstallment =
+      installmentIndex !== undefined &&
+      installmentTotal !== undefined &&
+      installmentIndex <= installmentTotal;
 
     const normalized: MonthlyPaymentProps = {
       ...props,
       dueDate,
       discountCents,
+      promoDiscountCents,
+      promoDiscountsApplied:
+        promoDiscountsApplied.length > 0 ? promoDiscountsApplied : undefined,
+      installmentIndex: hasInstallment ? installmentIndex : undefined,
+      installmentTotal: hasInstallment ? installmentTotal : undefined,
       kind,
       paymentMethod,
       expectedValueCents,
@@ -203,6 +233,30 @@ export class MonthlyPayment {
       !isValidCents(input.discountCents)
     ) {
       delete normalized.discountCents;
+    }
+
+    if (
+      input.promoDiscountCents !== undefined &&
+      !isValidCents(input.promoDiscountCents)
+    ) {
+      delete normalized.promoDiscountCents;
+    }
+    if (input.promoDiscountsApplied !== undefined) {
+      normalized.promoDiscountsApplied = normalizeAppliedPromoDiscounts(
+        input.promoDiscountsApplied
+      );
+    }
+    if (
+      input.installmentIndex !== undefined &&
+      !MonthlyPayment.normalizeInstallmentPart(input.installmentIndex)
+    ) {
+      delete normalized.installmentIndex;
+    }
+    if (
+      input.installmentTotal !== undefined &&
+      !MonthlyPayment.normalizeInstallmentPart(input.installmentTotal)
+    ) {
+      delete normalized.installmentTotal;
     }
 
     if (input.paymentMethod !== undefined) {
@@ -294,6 +348,33 @@ export class MonthlyPayment {
       );
 
     if (
+      props.promoDiscountCents !== undefined &&
+      (!isValidCents(props.promoDiscountCents) || props.promoDiscountCents < 0)
+    )
+      return new MonthlyPaymentError(
+        "paidValue",
+        "Desconto promocional não pode ser negativo."
+      );
+
+    if (
+      props.installmentIndex !== undefined &&
+      !MonthlyPayment.normalizeInstallmentPart(props.installmentIndex)
+    )
+      return new MonthlyPaymentError(
+        "status",
+        "Número da parcela inválido."
+      );
+
+    if (
+      props.installmentTotal !== undefined &&
+      !MonthlyPayment.normalizeInstallmentPart(props.installmentTotal)
+    )
+      return new MonthlyPaymentError(
+        "status",
+        "Total de parcelas inválido."
+      );
+
+    if (
       props.kind !== undefined &&
       props.kind !== "mensalidade" &&
       props.kind !== "acerto-rescisao"
@@ -344,9 +425,34 @@ export class MonthlyPayment {
   get overdueSince() { return this.props.overdueSince; }
   get reminders() { return this.props.reminders; }
   get discountCents() { return this.props.discountCents ?? 0; }
+  /** Descontos promocionais gravados neste pagamento (centavos). */
+  get promoDiscountCents() { return this.props.promoDiscountCents ?? 0; }
+  get promoDiscountsApplied(): AppliedPromoDiscount[] {
+    return this.props.promoDiscountsApplied ?? [];
+  }
+  get installmentIndex() { return this.props.installmentIndex; }
+  get installmentTotal() { return this.props.installmentTotal; }
+  /** "Parcela 3 de 7" quando a cobrança é uma parcela do semestre. */
+  get installmentLabel(): string | null {
+    return this.props.installmentIndex && this.props.installmentTotal
+      ? `Parcela ${this.props.installmentIndex} de ${this.props.installmentTotal}`
+      : null;
+  }
   get kind() { return this.props.kind ?? "mensalidade"; }
   get label() { return this.props.label; }
   get paymentMethod() { return this.props.paymentMethod; }
+
+  /** Parte válida da numeração de parcela (1–24) ou undefined. */
+  public static normalizeInstallmentPart(
+    value: unknown
+  ): number | undefined {
+    return typeof value === "number" &&
+      Number.isSafeInteger(value) &&
+      value >= 1 &&
+      value <= 24
+      ? value
+      : undefined;
+  }
 
   /** Forma de pagamento válida ou undefined (descarta valores estranhos). */
   public static normalizePaymentMethod(
@@ -445,33 +551,37 @@ export class MonthlyPayment {
   }
 
   /**
-   * Valor atualmente devido em centavos: com multa quando
-   * atrasado; com o desconto de pontualidade enquanto dentro do
-   * prazo (mensalidades apenas — o acerto de rescisão não tem
-   * desconto).
+   * Valor atualmente devido em centavos. O desconto promocional
+   * reduz a parcela primeiro: a multa por atraso e o desconto de
+   * pontualidade incidem sobre o valor líquido após o
+   * promocional. O acerto de rescisão não tem descontos.
    */
   public amountDueCents(
     now: Date = new Date(),
     lateFee: LateFeeConfig = DEFAULT_LATE_FEE_CONFIG,
-    onTimeDiscountCents = 0
+    onTimeDiscountCents = 0,
+    promoDiscountCents = 0
   ): number {
     if (this.props.status === "paid") {
       return this.props.paidValueCents ?? this.props.expectedValueCents;
     }
+    const netCents = this.isSettlementCharge
+      ? this.props.expectedValueCents
+      : Math.max(
+          0,
+          this.props.expectedValueCents - Math.max(0, promoDiscountCents)
+        );
     if (this.isOverdueAt(now)) {
       return MonthlyPayment.calculateAmountDueCents(
-        this.props.expectedValueCents,
+        netCents,
         this.monthsLate(now),
         lateFee
       );
     }
     if (!this.isSettlementCharge && onTimeDiscountCents > 0) {
-      return (
-        this.props.expectedValueCents -
-        Math.min(onTimeDiscountCents, this.props.expectedValueCents)
-      );
+      return netCents - Math.min(onTimeDiscountCents, netCents);
     }
-    return this.props.expectedValueCents;
+    return netCents;
   }
 
   /** @deprecated Valor devido em reais decimais derivado dos centavos (transição). */

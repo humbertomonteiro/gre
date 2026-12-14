@@ -888,3 +888,148 @@ describe("Área do Responsável (portal)", () => {
     }
   });
 });
+
+describe("parcelas do semestre e descontos promocionais", () => {
+  const parcelasStudent = {
+    userId: OWNER,
+    monthlyPaymentCents: 14000,
+    contractDurationMonths: 7,
+    contractStartDate: "2026-01-18",
+    contractEndDate: "2026-07-15",
+    contractStatus: "vigente",
+    contractBillingMode: "parcelas-semestre",
+    contractSemester: {
+      name: "1º semestre",
+      startDate: "2026-01-18",
+      endDate: "2026-07-15",
+      note: "Julho: aulas até 15/07; após essa data, colônia de férias.",
+    },
+    contractInstallments: 7,
+    contractEntryKind: "entrante",
+    promotionalDiscounts: [
+      {
+        id: "promo-1",
+        description: "Promoção matrícula antecipada",
+        kind: "fixed",
+        fixedCents: 1000,
+        scope: { type: "all" },
+        active: true,
+      },
+    ],
+  };
+
+  it("aluno em modo parcelas com semestre e desconto válidos é aceito", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-parcelas"), parcelasStudent)
+    );
+  });
+
+  it("modo de cobrança, parcelas ou entrada inválidos são negados", async () => {
+    const db = ownerDb();
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-p1"), {
+        ...parcelasStudent,
+        contractBillingMode: "semestral",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-p2"), {
+        ...parcelasStudent,
+        contractInstallments: 25,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-p3"), {
+        ...parcelasStudent,
+        contractEntryKind: "novo",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-p4"), {
+        ...parcelasStudent,
+        contractSemester: {
+          ...parcelasStudent.contractSemester,
+          endDate: "15/07/2026",
+        },
+      })
+    );
+  });
+
+  it("lista de descontos promocionais acima de 20 é negada", async () => {
+    const db = ownerDb();
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-p5"), {
+        ...parcelasStudent,
+        promotionalDiscounts: Array.from({ length: 21 }, (_, i) => ({
+          id: `promo-${i}`,
+          description: "Desconto",
+          kind: "fixed",
+          fixedCents: 100,
+          scope: { type: "all" },
+          active: true,
+        })),
+      })
+    );
+  });
+
+  it("pagamento com demonstrativo promocional e parcela válidos é aceito; inválidos negados", async () => {
+    const db = ownerDb();
+    const payment = {
+      userId: OWNER,
+      studentId: "aluno-parcelas",
+      month: 1,
+      year: 2026,
+      dueDay: 18,
+      dueDate: "2026-01-18",
+      expectedValueCents: 14000,
+      status: "paid",
+      paidValueCents: 11000,
+      paidAtDate: "2026-01-18",
+      discountCents: 2000,
+      promoDiscountCents: 1000,
+      promoDiscountsApplied: [
+        { description: "Promoção matrícula antecipada", amountCents: 1000 },
+      ],
+      installmentIndex: 1,
+      installmentTotal: 7,
+    };
+    await assertSucceeds(
+      setDoc(doc(db, "monthlyPayments", "pag-parcela"), payment)
+    );
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "pag-p1"), {
+        ...payment,
+        promoDiscountCents: -100,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "monthlyPayments", "pag-p2"), {
+        ...payment,
+        installmentIndex: 25,
+      })
+    );
+  });
+
+  it("pricingSettings aceita billingMode válido e nega desconhecido", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "pricingSettings", OWNER), {
+        userId: OWNER,
+        billingMode: "parcelas-semestre",
+        semesters: [],
+        onTimeDiscountCents: 2000,
+        contractClauses: [],
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "pricingSettings", OWNER), {
+        userId: OWNER,
+        billingMode: "anual",
+        semesters: [],
+        onTimeDiscountCents: 2000,
+        contractClauses: [],
+      })
+    );
+  });
+});

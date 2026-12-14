@@ -76,10 +76,18 @@ import {
 import { usePricingSettings } from "../contexts/PricingSettingsContext";
 import PricingPlanFields, {
   durationToValue,
+  installmentPlanSuggestion,
   parseDurationValue,
   planSuggestion,
+  remainingInstallments,
+  selectedSemester,
 } from "./PricingPlanFields";
 import { buildPricingPlan } from "@/core/application/pricing/pricing";
+import {
+  PromotionalDiscount,
+  promoScopeLabel,
+  promoValueLabel,
+} from "@/core/application/pricing/promotionalDiscounts";
 import {
   CANCELLATION_RULE_LABELS,
   CancellationRule,
@@ -93,7 +101,10 @@ import {
 } from "@/core/application/finance/financeSettings";
 import { makeUpsertMonthlyPaymentUseCase } from "@/core/main/factories/monthlyPayment/makeUpsertMonthlyPaymentUseCase";
 import {
+  CONTRACT_ENTRY_KIND_LABELS,
+  ContractEntryKind,
   contractDurationLabel,
+  installmentsLabel,
   ContractDurationMonths,
 } from "@/core/application/contract/contract";
 import { DOCUMENT_CATALOG } from "@/core/application/documents/documentTypes";
@@ -194,6 +205,19 @@ export default function StudentDetailsCard({
   const [contractMonthlyText, setContractMonthlyText] = useState("");
   const [renewLevel, setRenewLevel] = useState("");
   const [renewMonthlyText, setRenewMonthlyText] = useState("");
+  // Parcelas por semestre: semestre/entrada dos formulários.
+  const [contractSemesterName, setContractSemesterName] = useState("");
+  const [contractEntryKindState, setContractEntryKindState] =
+    useState<ContractEntryKind>("entrante");
+  const [renewSemesterName, setRenewSemesterName] = useState("");
+  const [renewEntryKindState, setRenewEntryKindState] =
+    useState<ContractEntryKind>("antigo");
+  // Descontos promocionais (aba Contrato).
+  const [promoDescription, setPromoDescription] = useState("");
+  const [promoKind, setPromoKind] = useState<"fixed" | "percent">("fixed");
+  const [promoValueText, setPromoValueText] = useState("");
+  const [promoScope, setPromoScope] = useState<string>("all");
+  const [isSavingPromo, setIsSavingPromo] = useState(false);
   const [terminationDate, setTerminationDate] = useState(todayCivil());
   const [settlementDueDate, setSettlementDueDate] = useState("");
   const [terminationReason, setTerminationReason] = useState("");
@@ -300,7 +324,14 @@ export default function StudentDetailsCard({
           editedStudent.educationLevel ?? "",
           durationToValue(editedStudent.contractDurationMonths),
           editedStudent.contractStartDate ?? editedStudent.supportStartDate,
-          monthlyPaymentCents
+          monthlyPaymentCents,
+          schoolInstallments &&
+            editedStudent.contractBillingMode === "parcelas-semestre"
+            ? {
+                installmentsMode: true,
+                semesterName: editedStudent.contractSemester?.name ?? "",
+              }
+            : undefined
         ),
       });
 
@@ -463,19 +494,36 @@ export default function StudentDetailsCard({
    * tabela quando houver; sem sugestão, mantém o plano vigente se
    * nível e duração forem os mesmos; sem nível, sem plano.
    */
+  const schoolInstallments =
+    pricingSettings.billingMode === "parcelas-semestre";
+  const studentInstallments = student.contractBillingMode === "parcelas-semestre";
+
+  /** Início do período letivo: entrada ou início das aulas. */
+  const periodStartFor = (entryDate: string, semesterName: string) => {
+    const semester = selectedSemester(pricingSettings, semesterName, entryDate);
+    if (!semester || !parseCivilDate(entryDate)) return entryDate;
+    return compareCivilDates(entryDate, semester.startDate) > 0
+      ? entryDate
+      : semester.startDate;
+  };
+
   const planSnapshotFor = (
     level: string,
     durationValue: string,
     startDate: string,
-    chargedMonthlyCents: number | null
+    chargedMonthlyCents: number | null,
+    options?: { installmentsMode?: boolean; semesterName?: string }
   ) => {
     if (!level) return null;
-    const suggestion = planSuggestion(
-      pricingSettings,
-      startDate,
-      level,
-      durationValue
-    );
+    const suggestion = options?.installmentsMode
+      ? installmentPlanSuggestion(
+          pricingSettings,
+          startDate,
+          level,
+          options.semesterName ?? "",
+          durationValue
+        )
+      : planSuggestion(pricingSettings, startDate, level, durationValue);
     if (suggestion && chargedMonthlyCents !== null && chargedMonthlyCents > 0) {
       return buildPricingPlan(suggestion, chargedMonthlyCents);
     }
@@ -490,19 +538,23 @@ export default function StudentDetailsCard({
     return null;
   };
 
-  /** Aplica a mensalidade da tabela ao campo de texto informado. */
+  /** Aplica o valor da tabela ao campo de texto informado. */
   const applySuggestionTo = (
     level: string,
     durationValue: string,
     startDate: string,
-    setText: (text: string) => void
+    setText: (text: string) => void,
+    options?: { installmentsMode?: boolean; semesterName?: string }
   ) => {
-    const suggestion = planSuggestion(
-      pricingSettings,
-      startDate,
-      level,
-      durationValue
-    );
+    const suggestion = options?.installmentsMode
+      ? installmentPlanSuggestion(
+          pricingSettings,
+          startDate,
+          level,
+          options.semesterName ?? "",
+          durationValue
+        )
+      : planSuggestion(pricingSettings, startDate, level, durationValue);
     if (suggestion) setText(formatCentsInput(suggestion.monthlyCents));
   };
 
@@ -538,7 +590,57 @@ export default function StudentDetailsCard({
   const handleEditContract = () => {
     const monthlyCents = parseMoneyInput(contractMonthlyText);
     if (monthlyCents === null || monthlyCents <= 0) {
-      toast.error("Informe uma mensalidade válida.");
+      toast.error(
+        schoolInstallments
+          ? "Informe um valor de parcela válido."
+          : "Informe uma mensalidade válida."
+      );
+      return;
+    }
+    if (schoolInstallments) {
+      const semester = selectedSemester(
+        pricingSettings,
+        contractSemesterName,
+        contractStart || student.contractStartDate
+      );
+      const installments = parseDurationValue(contractDuration);
+      if (!semester || !installments) {
+        toast.error("Escolha o semestre letivo e o número de parcelas.");
+        return;
+      }
+      const periodStart = periodStartFor(
+        contractStart || student.contractStartDate,
+        semester.name
+      );
+      void saveContractUpdate(
+        {
+          contractBillingMode: "parcelas-semestre",
+          contractSemester: {
+            name: semester.name,
+            startDate: semester.startDate,
+            endDate: semester.endDate,
+            note: semester.note,
+          },
+          contractInstallments: installments,
+          contractEntryKind: contractEntryKindState,
+          contractDurationMonths: installments,
+          contractStartDate: periodStart,
+          paymentDay:
+            contractEntryKindState === "entrante"
+              ? (parseCivilDate(periodStart)?.day ?? student.paymentDay)
+              : student.paymentDay,
+          educationLevel: contractLevel || null,
+          monthlyPaymentCents: monthlyCents,
+          pricingPlan: planSnapshotFor(
+            contractLevel,
+            contractDuration,
+            periodStart,
+            monthlyCents,
+            { installmentsMode: true, semesterName: semester.name }
+          ),
+        },
+        "Contrato atualizado."
+      );
       return;
     }
     void saveContractUpdate(
@@ -567,10 +669,81 @@ export default function StudentDetailsCard({
     return todayCivil();
   };
 
+  /** Início do período da renovação por parcelas (semestre escolhido). */
+  const renewalPeriodStart = (semesterName: string): string => {
+    const contract = student.contractInfo();
+    const semester = selectedSemester(
+      pricingSettings,
+      semesterName,
+      renewalStartDate()
+    );
+    if (!semester) return renewalStartDate();
+    const stillRunning =
+      contract.status === "vigente" && contract.endDate !== null;
+    return stillRunning
+      ? semester.startDate
+      : compareCivilDates(semester.startDate, todayCivil()) > 0
+        ? semester.startDate
+        : todayCivil();
+  };
+
   const handleRenewContract = () => {
     const monthlyCents = parseMoneyInput(renewMonthlyText);
     if (monthlyCents === null || monthlyCents <= 0) {
-      toast.error("Informe uma mensalidade válida.");
+      toast.error(
+        schoolInstallments
+          ? "Informe um valor de parcela válido."
+          : "Informe uma mensalidade válida."
+      );
+      return;
+    }
+    if (schoolInstallments) {
+      const semester = selectedSemester(
+        pricingSettings,
+        renewSemesterName,
+        renewalStartDate()
+      );
+      const installments = parseDurationValue(renewDuration);
+      if (!semester || !installments) {
+        toast.error("Escolha o semestre letivo e o número de parcelas.");
+        return;
+      }
+      const renewed = student.renewContract(installments, {
+        semester: {
+          name: semester.name,
+          startDate: semester.startDate,
+          endDate: semester.endDate,
+          note: semester.note,
+        },
+        installments,
+        entryKind: renewEntryKindState,
+      });
+      if (!renewed.isSuccess || !renewed.value) {
+        toast.error(
+          friendlyErrorMessage(renewed.error, "Não foi possível renovar o contrato.")
+        );
+        return;
+      }
+      void saveContractUpdate(
+        {
+          ...renewed.value.toDTO(),
+          paymentDay:
+            renewEntryKindState === "entrante"
+              ? (parseCivilDate(renewalPeriodStart(semester.name))?.day ??
+                student.paymentDay)
+              : student.paymentDay,
+          educationLevel: renewLevel || null,
+          monthlyPaymentCents: monthlyCents,
+          pricingPlan: planSnapshotFor(
+            renewLevel,
+            renewDuration,
+            renewalPeriodStart(semester.name),
+            monthlyCents,
+            { installmentsMode: true, semesterName: semester.name }
+          ),
+        },
+        "Contrato renovado."
+      );
       return;
     }
     const renewed = student.renewContract(parseDuration(renewDuration));
@@ -603,6 +776,44 @@ export default function StudentDetailsCard({
    */
   const cancellationFee = () => {
     const info = student.contractInfo();
+    const parsedPercent = Number(
+      feePercentText.replace(/\./g, "").replace(",", ".")
+    );
+    // Parcelas: o recálculo conta as parcelas utilizadas do
+    // período vigente (valores de tabela — descontos promocionais
+    // já concedidos não são desfeitos).
+    if (info.billingMode === "parcelas-semestre") {
+      const termParts = parseCivilDate(terminationDate);
+      const currentPeriod =
+        info.periods.find((period) =>
+          termParts
+            ? monthIndex(termParts.year, termParts.month) >=
+                monthIndex(
+                  parseCivilDate(period.startDate)!.year,
+                  parseCivilDate(period.startDate)!.month
+                ) &&
+              monthIndex(termParts.year, termParts.month) <=
+                monthIndex(
+                  parseCivilDate(period.endDate)!.year,
+                  parseCivilDate(period.endDate)!.month
+                )
+            : false
+        ) ?? info.periods[info.periods.length - 1];
+      return calculateCancellationFee({
+        rule: feeRule,
+        fixedCents: parseMoneyInput(feeFixedText) ?? 0,
+        percentBps: Number.isFinite(parsedPercent)
+          ? percentToBps(parsedPercent)
+          : 0,
+        manualCents: parseMoneyInput(feeManualText) ?? 0,
+        plan: student.pricingPlan,
+        contractStartDate: currentPeriod?.startDate ?? student.contractStartDate,
+        contractEndDate: currentPeriod?.endDate ?? info.endDate,
+        contractedMonths: currentPeriod?.installments ?? info.installments,
+        terminatedAt: terminationDate,
+        chargedMonthlyCents: student.monthlyPaymentCents,
+      });
+    }
     const startParts = parseCivilDate(student.contractStartDate);
     const endParts = info.endDate ? parseCivilDate(info.endDate) : null;
     const contractedMonths =
@@ -611,9 +822,6 @@ export default function StudentDetailsCard({
           monthIndex(startParts.year, startParts.month) +
           1
         : student.contractDurationMonths;
-    const parsedPercent = Number(
-      feePercentText.replace(/\./g, "").replace(",", ".")
-    );
     return calculateCancellationFee({
       rule: feeRule,
       fixedCents: parseMoneyInput(feeFixedText) ?? 0,
@@ -763,21 +971,206 @@ export default function StudentDetailsCard({
     }
   };
 
+  // ── Descontos promocionais ─────────────────────────────────────────────
+
+  /** Competências do contrato para o escopo "parcela específica". */
+  const promoCompetenceOptions = (): Array<{ value: string; label: string }> => {
+    const info = student.contractInfo();
+    const options: Array<{ value: string; label: string }> = [];
+    const push = (month: number, year: number) => {
+      const installment = student.installmentInfo(month, year);
+      options.push({
+        value: `${year}-${String(month).padStart(2, "0")}`,
+        label: installment
+          ? `Parcela ${installment.index} de ${installment.total} — ${MONTHS_SHORT[month - 1]}/${year}`
+          : `${MONTHS_SHORT[month - 1]}/${year}`,
+      });
+    };
+    if (info.billingMode === "parcelas-semestre") {
+      for (const period of info.periods) {
+        const start = parseCivilDate(period.startDate)!;
+        const end = parseCivilDate(period.endDate)!;
+        for (
+          let key = monthIndex(start.year, start.month);
+          key <= monthIndex(end.year, end.month);
+          key++
+        ) {
+          push((key % 12) + 1, Math.floor(key / 12));
+        }
+      }
+    } else {
+      const start = parseCivilDate(info.startDate)!;
+      const endKey = info.endDate
+        ? monthIndex(
+            parseCivilDate(info.endDate)!.year,
+            parseCivilDate(info.endDate)!.month
+          )
+        : monthIndex(start.year, start.month) + 11;
+      for (
+        let key = monthIndex(start.year, start.month);
+        key <= endKey;
+        key++
+      ) {
+        push((key % 12) + 1, Math.floor(key / 12));
+      }
+    }
+    return options;
+  };
+
+  const savePromoDiscounts = async (
+    discounts: PromotionalDiscount[],
+    successMessage: string
+  ) => {
+    if (isSavingPromo) return;
+    setIsSavingPromo(true);
+    try {
+      const result = await makeUpdateStudentUseCase().execute(student.id, {
+        promotionalDiscounts: discounts,
+      });
+      if (!result.isSuccess || !result.value) {
+        toast.error(
+          friendlyErrorMessage(result.error, "Não foi possível salvar o desconto.")
+        );
+        return;
+      }
+      updateStudent(result.value);
+      toast.success(successMessage);
+    } catch (error) {
+      toast.error(
+        friendlyErrorMessage(error, "Erro inesperado ao salvar o desconto.")
+      );
+    } finally {
+      setIsSavingPromo(false);
+    }
+  };
+
+  const handleAddPromoDiscount = () => {
+    const description = promoDescription.trim();
+    if (!description) {
+      toast.error("Informe uma descrição breve para o desconto.");
+      return;
+    }
+    let discount: PromotionalDiscount;
+    if (promoKind === "fixed") {
+      const fixedCents = parseMoneyInput(promoValueText);
+      if (fixedCents === null || fixedCents <= 0) {
+        toast.error("Informe um valor de desconto válido (ex.: 10,00).");
+        return;
+      }
+      discount = {
+        id: crypto.randomUUID(),
+        description,
+        kind: "fixed",
+        fixedCents,
+        scope: { type: "all" },
+        active: true,
+      };
+    } else {
+      const parsed = Number(
+        promoValueText.replace(/\./g, "").replace(",", ".")
+      );
+      const percentBps = Number.isFinite(parsed) ? percentToBps(parsed) : 0;
+      if (percentBps < 1 || percentBps > 10000) {
+        toast.error("Informe um percentual entre 0,01% e 100%.");
+        return;
+      }
+      discount = {
+        id: crypto.randomUUID(),
+        description,
+        kind: "percent",
+        percentBps,
+        scope: { type: "all" },
+        active: true,
+      };
+    }
+    if (promoScope !== "all") {
+      const [yearText, monthText] = promoScope.split("-");
+      discount.scope = {
+        type: "installment",
+        month: Number.parseInt(monthText, 10),
+        year: Number.parseInt(yearText, 10),
+      };
+    }
+    void savePromoDiscounts(
+      [...student.promotionalDiscounts, discount],
+      "Desconto promocional cadastrado."
+    ).then(() => {
+      setPromoDescription("");
+      setPromoValueText("");
+      setPromoScope("all");
+    });
+  };
+
   const openContractEdit = () => {
     setContractDuration(durationToValue(student.contractDurationMonths));
     setContractStart(student.contractStartDate);
     setContractLevel(student.educationLevel ?? "");
     setContractMonthlyText(formatCentsInput(student.monthlyPaymentCents));
+    if (schoolInstallments) {
+      const semester = selectedSemester(
+        pricingSettings,
+        student.contractSemester?.name ?? "",
+        student.contractStartDate
+      );
+      setContractSemesterName(semester?.name ?? "");
+      setContractEntryKindState(student.contractEntryKind);
+      const remaining = remainingInstallments(
+        pricingSettings,
+        semester?.name ?? "",
+        student.contractStartDate
+      );
+      setContractDuration(
+        String(
+          studentInstallments && student.contractInstallments
+            ? student.contractInstallments
+            : remaining > 0
+              ? remaining
+              : 1
+        )
+      );
+    }
     setContractAction("edit");
   };
 
   const openRenew = () => {
+    setRenewLevel(student.educationLevel ?? "");
+    if (schoolInstallments) {
+      // Próximo semestre: o primeiro que começa após o término
+      // atual (ou o semestre da data de renovação).
+      const start = renewalStartDate();
+      const semester =
+        pricingSettings.semesters.find(
+          (candidate) => candidate.startDate >= start
+        ) ?? selectedSemester(pricingSettings, "", start);
+      const periodStart = renewalPeriodStart(semester?.name ?? "");
+      const remaining = remainingInstallments(
+        pricingSettings,
+        semester?.name ?? "",
+        periodStart
+      );
+      setRenewSemesterName(semester?.name ?? "");
+      setRenewEntryKindState(
+        student.contractInfo().status === "rescindido" ? "entrante" : "antigo"
+      );
+      setRenewDuration(String(remaining > 0 ? remaining : 1));
+      const suggestion = installmentPlanSuggestion(
+        pricingSettings,
+        periodStart,
+        student.educationLevel ?? "",
+        semester?.name ?? "",
+        String(remaining > 0 ? remaining : 1)
+      );
+      setRenewMonthlyText(
+        formatCentsInput(suggestion?.monthlyCents ?? student.monthlyPaymentCents)
+      );
+      setContractAction("renew");
+      return;
+    }
     setRenewDuration(
       student.contractDurationMonths
         ? String(student.contractDurationMonths)
         : "6"
     );
-    setRenewLevel(student.educationLevel ?? "");
     const start = renewalStartDate();
     const suggestion = planSuggestion(
       pricingSettings,
@@ -1283,7 +1676,13 @@ export default function StudentDetailsCard({
                     durationToValue(editedStudent.contractDurationMonths),
                     editedStudent.contractStartDate ??
                       editedStudent.supportStartDate,
-                    setMonthlyPaymentText
+                    setMonthlyPaymentText,
+                    schoolInstallments
+                      ? {
+                          installmentsMode: true,
+                          semesterName: editedStudent.contractSemester?.name ?? "",
+                        }
+                      : undefined
                   );
                 }}
                 durationValue={durationToValue(
@@ -1293,13 +1692,25 @@ export default function StudentDetailsCard({
                   setEditedStudent({
                     ...editedStudent,
                     contractDurationMonths: parseDurationValue(value),
+                    ...(schoolInstallments
+                      ? {
+                          contractInstallments: parseDurationValue(value),
+                          contractBillingMode: "parcelas-semestre" as const,
+                        }
+                      : {}),
                   });
                   applySuggestionTo(
                     editedStudent.educationLevel ?? "",
                     value,
                     editedStudent.contractStartDate ??
                       editedStudent.supportStartDate,
-                    setMonthlyPaymentText
+                    setMonthlyPaymentText,
+                    schoolInstallments
+                      ? {
+                          installmentsMode: true,
+                          semesterName: editedStudent.contractSemester?.name ?? "",
+                        }
+                      : undefined
                   );
                 }}
                 contractStartDate={
@@ -1313,6 +1724,56 @@ export default function StudentDetailsCard({
                   )
                 }
                 disabled={isLoading}
+                semesterName={editedStudent.contractSemester?.name ?? ""}
+                onSemesterChange={(name) => {
+                  const semester = selectedSemester(
+                    pricingSettings,
+                    name,
+                    editedStudent.supportStartDate
+                  );
+                  if (!semester) return;
+                  const periodStart = periodStartFor(
+                    editedStudent.supportStartDate,
+                    name
+                  );
+                  const remaining = remainingInstallments(
+                    pricingSettings,
+                    name,
+                    editedStudent.supportStartDate
+                  );
+                  setEditedStudent({
+                    ...editedStudent,
+                    contractBillingMode: "parcelas-semestre",
+                    contractSemester: {
+                      name: semester.name,
+                      startDate: semester.startDate,
+                      endDate: semester.endDate,
+                      note: semester.note,
+                    },
+                    contractStartDate: periodStart,
+                    contractInstallments: remaining > 0 ? remaining : null,
+                    contractDurationMonths: remaining > 0 ? remaining : null,
+                    contractEntryKind:
+                      editedStudent.contractEntryKind ?? "entrante",
+                  });
+                  if (remaining > 0) {
+                    applySuggestionTo(
+                      editedStudent.educationLevel ?? "",
+                      String(remaining),
+                      periodStart,
+                      setMonthlyPaymentText,
+                      { installmentsMode: true, semesterName: name }
+                    );
+                  }
+                }}
+                entryKind={editedStudent.contractEntryKind ?? "entrante"}
+                onEntryKindChange={(kind) =>
+                  setEditedStudent({
+                    ...editedStudent,
+                    contractBillingMode: "parcelas-semestre",
+                    contractEntryKind: kind,
+                  })
+                }
               />
               <FormField
                 name="supportStartDate"
@@ -1624,9 +2085,32 @@ export default function StudentDetailsCard({
                     />
                     <InfoRow
                       icon={Calendar}
-                      label="Duração"
-                      value={contractDurationLabel(contract.durationMonths)}
+                      label={
+                        contract.billingMode === "parcelas-semestre"
+                          ? "Parcelas"
+                          : "Duração"
+                      }
+                      value={
+                        contract.billingMode === "parcelas-semestre"
+                          ? installmentsLabel(contract.installments ?? 0)
+                          : contractDurationLabel(contract.durationMonths)
+                      }
                     />
+                    {contract.billingMode === "parcelas-semestre" &&
+                      contract.semester && (
+                        <>
+                          <InfoRow
+                            icon={Calendar}
+                            label="Calendário letivo"
+                            value={`${contract.semester.name} — aulas de ${formatDate(contract.semester.startDate)} a ${formatDate(contract.semester.endDate)}${contract.semester.note ? ` · ${contract.semester.note}` : ""}`}
+                          />
+                          <InfoRow
+                            icon={Wallet}
+                            label="Entrada no período"
+                            value={CONTRACT_ENTRY_KIND_LABELS[contract.entryKind]}
+                          />
+                        </>
+                      )}
                     <InfoRow
                       icon={Calendar}
                       label="Término"
@@ -1641,11 +2125,15 @@ export default function StudentDetailsCard({
                         <InfoRow
                           icon={Wallet}
                           label="Plano contratado"
-                          value={`${student.pricingPlan.semesterName} · ${student.pricingPlan.level} · ${contractDurationLabel(student.pricingPlan.months)}`}
+                          value={`${student.pricingPlan.semesterName} · ${student.pricingPlan.level} · ${contract.billingMode === "parcelas-semestre" ? installmentsLabel(student.pricingPlan.months) : contractDurationLabel(student.pricingPlan.months)}`}
                         />
                         <InfoRow
                           icon={Wallet}
-                          label="Mensalidade do plano"
+                          label={
+                            contract.billingMode === "parcelas-semestre"
+                              ? "Valor da parcela do plano"
+                              : "Mensalidade do plano"
+                          }
                           value={
                             student.pricingPlan.fromTable
                               ? `${formatCents(student.pricingPlan.tableMonthlyCents)} (valor da tabela)`
@@ -1691,6 +2179,142 @@ export default function StudentDetailsCard({
                       ))}
                     </div>
                   )}
+
+                  <div className="bg-slate-50 rounded-xl p-4 space-y-3">
+                    <p className="text-sm font-medium text-slate-700">
+                      Descontos promocionais
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Reduções com descrição (promoções e acordos), numa
+                      parcela específica ou em todas. Valem para parcelas
+                      em aberto e futuras — parcelas já pagas mantêm o
+                      valor registrado.
+                    </p>
+                    {student.promotionalDiscounts.length === 0 ? (
+                      <p className="text-sm text-slate-500">
+                        Nenhum desconto cadastrado.
+                      </p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {student.promotionalDiscounts.map((discount) => (
+                          <li
+                            key={discount.id}
+                            className="flex flex-wrap items-center gap-2 rounded-lg bg-white border border-slate-200 px-3 py-2"
+                          >
+                            <span className="flex-1 min-w-40 text-sm text-slate-700">
+                              <strong>{discount.description}</strong> —{" "}
+                              {promoValueLabel(discount, formatCents)} ·{" "}
+                              {promoScopeLabel(discount.scope)}
+                              {!discount.active && " · desativado"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void savePromoDiscounts(
+                                  student.promotionalDiscounts.map((d) =>
+                                    d.id === discount.id
+                                      ? { ...d, active: !d.active }
+                                      : d
+                                  ),
+                                  discount.active
+                                    ? "Desconto desativado."
+                                    : "Desconto ativado."
+                                )
+                              }
+                              disabled={isSavingPromo}
+                              className="min-h-11 px-3 text-sm text-blue-700 border border-blue-300 rounded-lg hover:bg-blue-50 disabled:opacity-50"
+                            >
+                              {discount.active ? "Desativar" : "Ativar"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void savePromoDiscounts(
+                                  student.promotionalDiscounts.filter(
+                                    (d) => d.id !== discount.id
+                                  ),
+                                  "Desconto removido."
+                                )
+                              }
+                              disabled={isSavingPromo}
+                              aria-label={`Remover desconto ${discount.description}`}
+                              className="flex items-center justify-center min-w-11 min-h-11 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-50"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="grid md:grid-cols-2 gap-3">
+                      <FormField name="promoDescription" label="Descrição breve">
+                        <input
+                          type="text"
+                          value={promoDescription}
+                          maxLength={80}
+                          placeholder="Ex.: Promoção matrícula antecipada"
+                          onChange={(e) => setPromoDescription(e.target.value)}
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingPromo}
+                        />
+                      </FormField>
+                      <FormField name="promoKind" label="Tipo de desconto">
+                        <select
+                          value={promoKind}
+                          onChange={(e) =>
+                            setPromoKind(e.target.value as "fixed" | "percent")
+                          }
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingPromo}
+                        >
+                          <option value="fixed">Valor fixo por parcela (R$)</option>
+                          <option value="percent">Percentual por parcela (%)</option>
+                        </select>
+                      </FormField>
+                      <FormField
+                        name="promoValue"
+                        label={
+                          promoKind === "fixed"
+                            ? "Valor do desconto (R$)"
+                            : "Percentual (%)"
+                        }
+                      >
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={promoValueText}
+                          placeholder={promoKind === "fixed" ? "10,00" : "10"}
+                          onChange={(e) => setPromoValueText(e.target.value)}
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingPromo}
+                        />
+                      </FormField>
+                      <FormField name="promoScope" label="Aplicar em">
+                        <select
+                          value={promoScope}
+                          onChange={(e) => setPromoScope(e.target.value)}
+                          className={inputClassName(false, "text-sm")}
+                          disabled={isSavingPromo}
+                        >
+                          <option value="all">Todas as parcelas</option>
+                          {promoCompetenceOptions().map((option) => (
+                            <option key={option.value} value={option.value}>
+                              Só em {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </FormField>
+                    </div>
+                    <SubmitButton
+                      onClick={handleAddPromoDiscount}
+                      loading={isSavingPromo}
+                      loadingLabel="Salvando..."
+                      className="text-sm"
+                    >
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                      Adicionar desconto
+                    </SubmitButton>
+                  </div>
 
                   {contractAction === "none" && (
                     <div className="flex flex-wrap gap-2">
@@ -1748,7 +2372,13 @@ export default function StudentDetailsCard({
                               level,
                               contractDuration,
                               contractStart || student.contractStartDate,
-                              setContractMonthlyText
+                              setContractMonthlyText,
+                              schoolInstallments
+                                ? {
+                                    installmentsMode: true,
+                                    semesterName: contractSemesterName,
+                                  }
+                                : undefined
                             );
                           }}
                           durationValue={contractDuration}
@@ -1758,7 +2388,13 @@ export default function StudentDetailsCard({
                               contractLevel,
                               value,
                               contractStart || student.contractStartDate,
-                              setContractMonthlyText
+                              setContractMonthlyText,
+                              schoolInstallments
+                                ? {
+                                    installmentsMode: true,
+                                    semesterName: contractSemesterName,
+                                  }
+                                : undefined
                             );
                           }}
                           contractStartDate={
@@ -1773,8 +2409,38 @@ export default function StudentDetailsCard({
                           disabled={isSavingContract}
                           durationName="contractDuration"
                           levelName="contractLevel"
+                          semesterName={contractSemesterName}
+                          onSemesterChange={(name) => {
+                            setContractSemesterName(name);
+                            const remaining = remainingInstallments(
+                              pricingSettings,
+                              name,
+                              contractStart || student.contractStartDate
+                            );
+                            if (remaining > 0) {
+                              setContractDuration(String(remaining));
+                              applySuggestionTo(
+                                contractLevel,
+                                String(remaining),
+                                contractStart || student.contractStartDate,
+                                setContractMonthlyText,
+                                { installmentsMode: true, semesterName: name }
+                              );
+                            }
+                          }}
+                          entryKind={contractEntryKindState}
+                          onEntryKindChange={setContractEntryKindState}
+                          semesterFieldName="contractSemesterEdit"
+                          entryKindFieldName="contractEntryKindEdit"
                         />
-                        <FormField name="contractStart" label="Início do contrato">
+                        <FormField
+                          name="contractStart"
+                          label={
+                            schoolInstallments
+                              ? "Entrada no período"
+                              : "Início do contrato"
+                          }
+                        >
                           <input
                             type="date"
                             value={contractStart}
@@ -1784,14 +2450,27 @@ export default function StudentDetailsCard({
                                 contractLevel,
                                 contractDuration,
                                 e.target.value,
-                                setContractMonthlyText
+                                setContractMonthlyText,
+                                schoolInstallments
+                                  ? {
+                                      installmentsMode: true,
+                                      semesterName: contractSemesterName,
+                                    }
+                                  : undefined
                               );
                             }}
                             className={inputClassName(false, "text-sm")}
                             disabled={isSavingContract}
                           />
                         </FormField>
-                        <FormField name="contractMonthly" label="Mensalidade (R$)">
+                        <FormField
+                          name="contractMonthly"
+                          label={
+                            schoolInstallments
+                              ? "Valor da parcela (R$)"
+                              : "Mensalidade (R$)"
+                          }
+                        >
                           <input
                             type="text"
                             inputMode="decimal"
@@ -1805,8 +2484,9 @@ export default function StudentDetailsCard({
                         </FormField>
                       </div>
                       <p className="text-xs text-slate-500">
-                        O término é recalculado a partir do início e da
-                        duração, reaplicando as renovações registradas.
+                        {schoolInstallments
+                          ? "O término é o fim das aulas do semestre escolhido; as parcelas vencem dentro do período letivo."
+                          : "O término é recalculado a partir do início e da duração, reaplicando as renovações registradas."}
                       </p>
                       <div className="flex justify-end gap-2">
                         <button
@@ -1844,8 +2524,16 @@ export default function StudentDetailsCard({
                             applySuggestionTo(
                               level,
                               renewDuration,
-                              renewalStartDate(),
-                              setRenewMonthlyText
+                              schoolInstallments
+                                ? renewalPeriodStart(renewSemesterName)
+                                : renewalStartDate(),
+                              setRenewMonthlyText,
+                              schoolInstallments
+                                ? {
+                                    installmentsMode: true,
+                                    semesterName: renewSemesterName,
+                                  }
+                                : undefined
                             );
                           }}
                           durationValue={renewDuration}
@@ -1854,11 +2542,23 @@ export default function StudentDetailsCard({
                             applySuggestionTo(
                               renewLevel,
                               value,
-                              renewalStartDate(),
-                              setRenewMonthlyText
+                              schoolInstallments
+                                ? renewalPeriodStart(renewSemesterName)
+                                : renewalStartDate(),
+                              setRenewMonthlyText,
+                              schoolInstallments
+                                ? {
+                                    installmentsMode: true,
+                                    semesterName: renewSemesterName,
+                                  }
+                                : undefined
                             );
                           }}
-                          contractStartDate={renewalStartDate()}
+                          contractStartDate={
+                            schoolInstallments
+                              ? renewalPeriodStart(renewSemesterName)
+                              : renewalStartDate()
+                          }
                           monthlyCents={parseMoneyInput(renewMonthlyText)}
                           onApplySuggestion={(suggestion) =>
                             setRenewMonthlyText(
@@ -1868,8 +2568,38 @@ export default function StudentDetailsCard({
                           disabled={isSavingContract}
                           durationName="renewDuration"
                           levelName="renewLevel"
+                          semesterName={renewSemesterName}
+                          onSemesterChange={(name) => {
+                            setRenewSemesterName(name);
+                            const remaining = remainingInstallments(
+                              pricingSettings,
+                              name,
+                              renewalPeriodStart(name)
+                            );
+                            if (remaining > 0) {
+                              setRenewDuration(String(remaining));
+                              applySuggestionTo(
+                                renewLevel,
+                                String(remaining),
+                                renewalPeriodStart(name),
+                                setRenewMonthlyText,
+                                { installmentsMode: true, semesterName: name }
+                              );
+                            }
+                          }}
+                          entryKind={renewEntryKindState}
+                          onEntryKindChange={setRenewEntryKindState}
+                          semesterFieldName="renewSemester"
+                          entryKindFieldName="renewEntryKind"
                         />
-                        <FormField name="renewMonthly" label="Mensalidade (R$)">
+                        <FormField
+                          name="renewMonthly"
+                          label={
+                            schoolInstallments
+                              ? "Valor da parcela (R$)"
+                              : "Mensalidade (R$)"
+                          }
+                        >
                           <input
                             type="text"
                             inputMode="decimal"

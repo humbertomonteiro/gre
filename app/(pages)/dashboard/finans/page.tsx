@@ -121,7 +121,12 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
     daysLate,
     dueDate,
     isSettlementCharge,
+    promoDiscountCents,
+    promoDiscounts,
+    netValueCents,
+    installmentLabel,
   } = item;
+  const isInstallments = installmentLabel !== null;
   // O desconto configurado vale pela data do pagamento informada,
   // mesmo se hoje a mensalidade já está vencida (pagamento
   // retroativo em dia).
@@ -131,13 +136,14 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
 
   const [paidAt, setPaidAt] = useState(payment?.paidAtDate ?? todayCivil());
   // Pagamento até o vencimento já vem com o desconto de
-  // pontualidade aplicado (exceto no acerto de rescisão).
+  // pontualidade aplicado sobre o líquido (após o promocional),
+  // exceto no acerto de rescisão.
   const discountedFor = (date: string) =>
     !isSettlementCharge && date <= dueDate
-      ? Math.max(0, expectedValueCents - onTimeDiscountCents)
+      ? Math.max(0, netValueCents - onTimeDiscountCents)
       : computedStatus === "overdue"
         ? amountDueCents
-        : expectedValueCents;
+        : netValueCents;
   const [paidValue, setPaidValue] = useState(
     formatCentsInput(
       payment?.paidValueCents ? payment.paidValueCents : discountedFor(paidAt)
@@ -210,7 +216,7 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
 
   const parsedPaidCents = parseMoneyInput(paidValue);
   const diffCents =
-    parsedPaidCents === null ? 0 : parsedPaidCents - expectedValueCents;
+    parsedPaidCents === null ? 0 : parsedPaidCents - netValueCents;
   const hasDiff = parsedPaidCents !== null && diffCents !== 0;
   // Valor devido para a data informada (com desconto em dia ou
   // multa em atraso). Pagamento parcial com saldo em aberto não
@@ -228,7 +234,10 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
           <h2 id="payment-modal-title" className="text-base font-bold text-slate-800">
             {isEdit ? "Editar Pagamento" : "Registrar Pagamento"}
           </h2>
-          <p className="text-sm text-slate-500 mt-0.5">{student.name}</p>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {student.name}
+            {installmentLabel && <> · {installmentLabel}</>}
+          </p>
         </div>
         <button
           onClick={onClose}
@@ -245,10 +254,22 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
           {/* Info read-only */}
           <div className="flex gap-3">
             <div className="flex-1 bg-slate-50 rounded-xl p-3">
-              <p className="text-xs text-slate-500">Mensalidade</p>
+              <p className="text-xs text-slate-500">
+                {isInstallments ? "Valor da parcela" : "Mensalidade"}
+              </p>
               <p className="text-sm font-semibold text-slate-800 mt-0.5">
                 {currency(expectedValueCents)}
               </p>
+              {promoDiscounts.map((line, index) => (
+                <p key={index} className="text-xs text-green-700 mt-0.5">
+                  {line.description}: − {currency(line.amountCents)}
+                </p>
+              ))}
+              {promoDiscountCents > 0 && (
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Valor líquido: {currency(netValueCents)}
+                </p>
+              )}
             </div>
             <div className="flex-1 bg-slate-50 rounded-xl p-3">
               <p className="text-xs text-slate-500">Vencimento</p>
@@ -271,7 +292,7 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             <div className="bg-green-50 border border-green-200 rounded-xl px-3 py-2">
               <p className="text-xs font-medium text-green-800">
                 Desconto de pontualidade de {currency(onTimeDiscountCents)}{" "}
-                aplicado: {currency(Math.max(0, expectedValueCents - onTimeDiscountCents))}{" "}
+                aplicado: {currency(Math.max(0, netValueCents - onTimeDiscountCents))}{" "}
                 pagando até {formatCivilDateBR(dueDate)}.
               </p>
             </div>
@@ -309,12 +330,12 @@ function PaymentModal({ item, onClose }: PaymentModalProps) {
             {hasDiff && (
               <p className={`text-xs mt-1 font-medium ${diffCents > 0 ? "text-amber-700" : "text-green-700"}`}>
                 {diffCents > 0
-                  ? `+ ${currency(diffCents)} acima da mensalidade (juros/multa)`
+                  ? `+ ${currency(diffCents)} acima do valor líquido (juros/multa)`
                   : !isSettlementCharge &&
                       paidAt <= dueDate &&
                       Math.abs(diffCents) <= onTimeDiscountCents
                     ? `${currency(Math.abs(diffCents))} de desconto de pontualidade`
-                    : `${currency(Math.abs(diffCents))} abaixo da mensalidade`}
+                    : `${currency(Math.abs(diffCents))} abaixo do valor líquido`}
               </p>
             )}
           </FormField>
@@ -885,6 +906,10 @@ function PaymentRow({
     amountDueCents,
     onTimeDiscountCents,
     isSettlementCharge,
+    installmentLabel,
+    promoDiscounts,
+    promoDiscountCents,
+    netValueCents,
   } = item;
   const cfg = STATUS_CONFIG[computedStatus];
   const whatsappMessage =
@@ -903,9 +928,12 @@ function PaymentRow({
 
   const subtitle = isSettlementCharge
     ? (payment?.label ?? "Acerto de rescisão")
-    : className
-      ? `${student.grade} · ${className}`
-      : student.grade;
+    : [
+        installmentLabel,
+        className ? `${student.grade} · ${className}` : student.grade,
+      ]
+        .filter(Boolean)
+        .join(" · ");
 
   const valueLine =
     computedStatus === "paid"
@@ -914,7 +942,7 @@ function PaymentRow({
         ? `${currency(amountDueCents)} · ${daysLate} dia${daysLate === 1 ? "" : "s"} de atraso`
         : computedStatus === "pending" && onTimeDiscountCents > 0
           ? `${currency(amountDueCents)} com desconto até o vencimento`
-          : currency(expectedValueCents);
+          : currency(netValueCents);
 
   return (
     <div className="rounded-xl hover:bg-slate-50 transition-colors">
@@ -984,6 +1012,17 @@ function PaymentRow({
           {computedStatus === "paid" && (payment?.discountCents ?? 0) > 0
             ? ` · desconto de ${currency(payment?.discountCents ?? 0)}`
             : ""}
+          {computedStatus !== "paid" && promoDiscountCents > 0 && (
+            <span className="block text-green-700">
+              {promoDiscounts
+                .map(
+                  (line) =>
+                    `${line.description}: − ${currency(line.amountCents)}`
+                )
+                .join(" · ")}{" "}
+              · líquido {currency(netValueCents)}
+            </span>
+          )}
         </p>
         <WhatsAppButton
           phone={student.phone}

@@ -66,6 +66,19 @@ export interface PortalContractView {
   paymentDay: number;
   /** Plano de preços contratado (tabela), quando houver. */
   pricingPlan: PortalPricingPlanView | null;
+  /** Cobrança por parcelas do semestre letivo. */
+  isInstallments: boolean;
+  /** Calendário letivo do semestre (modo parcelas). */
+  semester: {
+    name: string;
+    startDate: string;
+    endDate: string;
+    note: string;
+  } | null;
+  /** Nº de parcelas do período vigente (modo parcelas). */
+  installments: number | null;
+  /** Descontos promocionais concedidos, com descrição e escopo. */
+  promoDiscounts: Array<{ description: string; valueLabel: string; scopeLabel: string }>;
 }
 
 export interface PortalPaymentView {
@@ -85,6 +98,14 @@ export interface PortalPaymentView {
   onTimeDiscountCents: number;
   /** Desconto de pontualidade concedido no pagamento (centavos). */
   discountCents: number;
+  /** "Parcela 3 de 7" no modo parcelas (null em mensalidades). */
+  installmentLabel: string | null;
+  /** Descontos promocionais da parcela, com descrição. */
+  promoDiscounts: Array<{ description: string; amountCents: number }>;
+  /** Total dos descontos promocionais (centavos). */
+  promoDiscountCents: number;
+  /** Valor líquido após os descontos promocionais (centavos). */
+  netValueCents: number;
   /** Cobrança de acerto de rescisão. */
   isSettlementCharge: boolean;
   /** Rótulo da cobrança (ex.: "Acerto de rescisão"). */

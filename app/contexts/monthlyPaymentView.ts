@@ -12,6 +12,10 @@ import {
   DEFAULT_LATE_FEE_CONFIG,
   LateFeeConfig,
 } from "@/core/application/finance/financeSettings";
+import {
+  AppliedPromoDiscount,
+  promoDiscountsForCompetence,
+} from "@/core/application/pricing/promotionalDiscounts";
 
 /**
  * Montagem pura das visões financeiras (mês navegado e
@@ -47,8 +51,18 @@ export interface StudentPaymentView {
   inContract: boolean;
   /** Data civil de vencimento ("YYYY-MM-DD") da competência. */
   dueDate: CivilDate;
-  /** Valor esperado em centavos inteiros (o do registro, se houver). */
+  /** Valor esperado (bruto) em centavos inteiros (o do registro, se houver). */
   expectedValueCents: number;
+  /** "Parcela 3 de 7" no modo parcelas (null em mensalidades/acerto). */
+  installmentLabel: string | null;
+  installmentIndex: number | null;
+  installmentTotal: number | null;
+  /** Descontos promocionais da competência, com descrição. */
+  promoDiscounts: AppliedPromoDiscount[];
+  /** Total dos descontos promocionais em centavos. */
+  promoDiscountCents: number;
+  /** Valor líquido após os descontos promocionais (antes de pontualidade/multa). */
+  netValueCents: number;
   /** Dias corridos em atraso (0 se não estiver atrasado) */
   daysLate: number;
   /** Meses corridos em atraso, usado no cálculo da multa (0 se não estiver atrasado) */
@@ -102,6 +116,38 @@ function buildView(
   const expectedValueCents =
     record?.expectedValueCents ?? student.monthlyPaymentCents;
 
+  // Parcela do semestre: snapshot do registro ou derivada do
+  // contrato (registros antigos sem snapshot).
+  const derivedInstallment = isSettlementCharge
+    ? null
+    : student.installmentInfo(month, year);
+  const installmentIndex =
+    record?.installmentIndex ?? derivedInstallment?.index ?? null;
+  const installmentTotal =
+    record?.installmentTotal ?? derivedInstallment?.total ?? null;
+
+  // Descontos promocionais: parcela paga usa o demonstrativo
+  // gravado no pagamento (nunca recalcula); em aberto/futura usa
+  // os descontos vigentes do aluno. O acerto não tem descontos.
+  let promoDiscounts: AppliedPromoDiscount[] = [];
+  let promoDiscountCents = 0;
+  if (!isSettlementCharge) {
+    if (record?.status === "paid") {
+      promoDiscounts = record.promoDiscountsApplied;
+      promoDiscountCents = record.promoDiscountCents;
+    } else {
+      const applied = promoDiscountsForCompetence(
+        student.promotionalDiscounts,
+        month,
+        year,
+        expectedValueCents
+      );
+      promoDiscounts = applied.items;
+      promoDiscountCents = applied.totalCents;
+    }
+  }
+  const netValueCents = Math.max(0, expectedValueCents - promoDiscountCents);
+
   let daysLate = 0;
   let monthsLate = 0;
   let amountDueCents = expectedValueCents;
@@ -110,26 +156,30 @@ function buildView(
   } else if (record) {
     daysLate = record.daysLate(now);
     monthsLate = record.monthsLate(now);
-    amountDueCents = record.amountDueCents(now, lateFee, onTimeDiscountCents);
+    amountDueCents = record.amountDueCents(
+      now,
+      lateFee,
+      onTimeDiscountCents,
+      promoDiscountCents
+    );
   } else if (computedStatus === "overdue") {
     daysLate = Math.max(0, diffDaysCivil(today, dueDate));
     monthsLate = MonthlyPayment.calculateMonthsLate(dueDate, now);
     amountDueCents = MonthlyPayment.calculateAmountDueCents(
-      expectedValueCents,
+      netValueCents,
       monthsLate,
       lateFee
     );
   } else if (computedStatus === "pending" || computedStatus === "future") {
-    // Em dia: o valor devido já reflete o desconto de pontualidade.
+    // Em dia: o valor devido já reflete promocional + pontualidade.
     amountDueCents =
-      expectedValueCents -
-      Math.min(onTimeDiscountCents, expectedValueCents);
+      netValueCents - Math.min(onTimeDiscountCents, netValueCents);
   }
 
   const discountAvailable =
     !isSettlementCharge &&
     (computedStatus === "pending" || computedStatus === "future")
-      ? Math.min(onTimeDiscountCents, expectedValueCents)
+      ? Math.min(onTimeDiscountCents, netValueCents)
       : 0;
 
   return {
@@ -141,6 +191,15 @@ function buildView(
     inContract,
     dueDate,
     expectedValueCents,
+    installmentLabel:
+      installmentIndex && installmentTotal
+        ? `Parcela ${installmentIndex} de ${installmentTotal}`
+        : null,
+    installmentIndex,
+    installmentTotal,
+    promoDiscounts,
+    promoDiscountCents,
+    netValueCents,
     daysLate,
     monthsLate,
     amountDueCents,

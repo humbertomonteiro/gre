@@ -392,3 +392,109 @@ describe("desconto de pontualidade e acerto na visão do mês", () => {
     expect(views.some((view) => !view.isSettlementCharge)).toBe(true);
   });
 });
+
+describe("buildMonthView — parcelas do semestre e descontos promocionais", () => {
+  const lateFee = { mode: "fixed" as const, fixedCents: 2000, percentBps: 200 };
+  const JAN_10 = new Date(Date.UTC(2026, 0, 10, 12)); // 10/01/2026
+
+  function makeParcelasStudent() {
+    const result = Student.create({
+      id: "sp",
+      userId: "user-1",
+      classId: "class-1",
+      name: "Aluno Parcelas",
+      birthDate: "2015-01-01",
+      grade: GRADES[0],
+      schoolName: "Escola",
+      guardianName: "Responsável",
+      phone: "11999999999",
+      supportStartDate: "2026-01-18",
+      monthlyPaymentCents: 14000,
+      paymentDay: 18,
+      contractBillingMode: "parcelas-semestre",
+      contractSemester: {
+        name: "1º semestre",
+        startDate: "2026-01-18",
+        endDate: "2026-07-15",
+        note: "Julho: aulas até 15/07; após essa data, colônia de férias.",
+      },
+      contractStartDate: "2026-01-18",
+      contractInstallments: 7,
+      contractEntryKind: "entrante",
+      promotionalDiscounts: [
+        {
+          id: "promo-1",
+          description: "Promoção matrícula antecipada",
+          kind: "fixed",
+          fixedCents: 1000,
+          scope: { type: "all" },
+          active: true,
+        },
+      ],
+    });
+    if (!result.isSuccess) throw result.error;
+    return result.value!;
+  }
+
+  it("parcela 1 de 7 vence no primeiro dia de aula, com promocional antes da pontualidade", () => {
+    const student = makeParcelasStudent();
+    const { views } = buildMonthView([student], [], 1, 2026, JAN_10, lateFee, 2000);
+    expect(views).toHaveLength(1);
+    const view = views[0];
+    expect(view.installmentLabel).toBe("Parcela 1 de 7");
+    expect(view.dueDate).toBe("2026-01-18");
+    expect(view.expectedValueCents).toBe(14000);
+    expect(view.promoDiscounts).toEqual([
+      { description: "Promoção matrícula antecipada", amountCents: 1000 },
+    ]);
+    expect(view.netValueCents).toBe(13000);
+    // Em dia: 13000 − 2000 de pontualidade.
+    expect(view.amountDueCents).toBe(11000);
+    expect(view.computedStatus).toBe("pending");
+  });
+
+  it("julho é a parcela 7 de 7 (cheia) e agosto não gera cobrança", () => {
+    const student = makeParcelasStudent();
+    const july = buildMonthView([student], [], 7, 2026, JAN_10, lateFee, 2000);
+    expect(july.views[0].installmentLabel).toBe("Parcela 7 de 7");
+    expect(july.views[0].dueDate).toBe("2026-07-18");
+    expect(july.views[0].expectedValueCents).toBe(14000);
+
+    // Agosto está fora do semestre: nenhuma cobrança é gerada.
+    const august = buildMonthView([student], [], 8, 2026, JAN_10, lateFee, 2000);
+    expect(august.views).toHaveLength(0);
+  });
+
+  it("parcela paga mantém o demonstrativo gravado, sem recalcular desconto removido", () => {
+    const student = makeParcelasStudent();
+    const paid = makePayment("p-jan", "sp", 1, 2026, {
+      dueDay: 18,
+      dueDate: "2026-01-18",
+      expectedValueCents: 14000,
+      status: "paid",
+      paidValueCents: 11000,
+      paidAtDate: "2026-01-18",
+      discountCents: 2000,
+      promoDiscountCents: 1000,
+      promoDiscountsApplied: [
+        { description: "Promoção matrícula antecipada", amountCents: 1000 },
+      ],
+      installmentIndex: 1,
+      installmentTotal: 7,
+    });
+    const { views } = buildMonthView([student], [paid], 1, 2026, JAN_10, lateFee, 2000);
+    expect(views[0].computedStatus).toBe("paid");
+    expect(views[0].promoDiscountCents).toBe(1000);
+    expect(views[0].netValueCents).toBe(13000);
+    expect(views[0].installmentLabel).toBe("Parcela 1 de 7");
+  });
+
+  it("multa de atraso incide sobre o líquido após o promocional", () => {
+    const student = makeParcelasStudent();
+    const febLate = new Date(Date.UTC(2026, 1, 25, 12)); // 25/02/2026: fev vencida há 7 dias
+    const { views } = buildMonthView([student], [], 2, 2026, febLate, lateFee, 2000);
+    expect(views[0].computedStatus).toBe("overdue");
+    // Líquido 13000 + multa fixa de 2000 (1 mês de atraso).
+    expect(views[0].amountDueCents).toBe(15000);
+  });
+});

@@ -43,6 +43,7 @@ export class EnsureMonthlyPaymentRecordsUseCase {
         const dueDate = student.dueDateInMonth(month, year);
         if (!dueDate) continue;
 
+        const installment = student.installmentInfo(month, year);
         const result = MonthlyPayment.create({
           id: crypto.randomUUID(),
           studentId: student.id,
@@ -52,6 +53,8 @@ export class EnsureMonthlyPaymentRecordsUseCase {
           dueDay: student.paymentDay,
           dueDate,
           expectedValueCents: student.monthlyPaymentCents,
+          installmentIndex: installment?.index,
+          installmentTotal: installment?.total,
           status: "pending",
           createdAt: new Date(),
         });

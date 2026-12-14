@@ -749,3 +749,104 @@ describe("tabelas de preços nos documentos", () => {
     expect(text).toContain(amountInWords(12000));
   });
 });
+
+describe("parcelas do semestre e descontos promocionais", () => {
+  const parcelasStudent: StudentProps = {
+    ...student,
+    supportStartDate: "2026-01-18",
+    monthlyPaymentCents: 14000,
+    paymentDay: 18,
+    contractDurationMonths: 7,
+    contractStartDate: "2026-01-18",
+    contractBillingMode: "parcelas-semestre",
+    contractSemester: {
+      name: "1º semestre",
+      startDate: "2026-01-18",
+      endDate: "2026-07-15",
+      note: "Julho: aulas até 15/07; após essa data, colônia de férias.",
+    },
+    contractInstallments: 7,
+    contractEntryKind: "entrante",
+    promotionalDiscounts: [
+      {
+        id: "promo-1",
+        description: "Promoção matrícula antecipada",
+        kind: "fixed",
+        fixedCents: 1000,
+        scope: { type: "all" },
+        active: true,
+      },
+    ],
+    pricingPlan: {
+      semesterName: "1º semestre",
+      level: "Educação Infantil",
+      months: 7,
+      tableMonthlyCents: 14000,
+      chargedMonthlyCents: 14000,
+      fromTable: true,
+      tiers: [
+        { months: 1, monthlyCents: 20000 },
+        { months: 2, monthlyCents: 19000 },
+        { months: 3, monthlyCents: 18000 },
+        { months: 4, monthlyCents: 17000 },
+        { months: 5, monthlyCents: 16000 },
+        { months: 6, monthlyCents: 15000 },
+        { months: 7, monthlyCents: 14000 },
+      ],
+    },
+  };
+
+  it("contrato mostra calendário letivo, cronograma de parcelas e descontos concedidos", () => {
+    const doc = buildDocument("contrato", ctx({ student: parcelasStudent }));
+    const text = sectionsText(doc);
+    expect(text).toContain("1º semestre");
+    expect(text).toContain("colônia de férias");
+    expect(text).toContain("Parcela 1 de 7");
+    expect(text).toContain("Parcela 7 de 7");
+    // Valor líquido com o promocional de R$ 10 em todas.
+    expect(text).toContain("R$ 130,00");
+    expect(text).toContain("Promoção matrícula antecipada");
+    expect(text).toContain("Descontos concedidos");
+  });
+
+  it("recibo discrimina desconto promocional e de pontualidade", () => {
+    const doc = buildDocument(
+      "recibo",
+      ctx({
+        student: parcelasStudent,
+        payments: [
+          payment({
+            id: "pag-jan",
+            month: 1,
+            year: 2026,
+            dueDay: 18,
+            dueDate: "2026-01-18",
+            expectedValueCents: 14000,
+            status: "paid",
+            paidValueCents: 11000,
+            paidAtDate: "2026-01-18",
+            discountCents: 2000,
+            promoDiscountCents: 1000,
+            promoDiscountsApplied: [
+              {
+                description: "Promoção matrícula antecipada",
+                amountCents: 1000,
+              },
+            ],
+            installmentIndex: 1,
+            installmentTotal: 7,
+          }),
+        ],
+      })
+    );
+    const text = sectionsText(doc);
+    expect(text).toContain("Parcela 1 de 7");
+    expect(text).toContain("Valor da parcela");
+    expect(text).toContain("R$ 140,00");
+    expect(text).toContain("Desconto — Promoção matrícula antecipada");
+    expect(text).toContain("R$ 10,00");
+    expect(text).toContain("Desconto de pontualidade");
+    expect(text).toContain("R$ 20,00");
+    expect(text).toContain(amountInWords(11000));
+  });
+});

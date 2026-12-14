@@ -75,6 +75,18 @@ export interface MonthlyPaymentProps {
   notes?: string;
   /** Desconto de pontualidade concedido neste pagamento, em centavos. */
   discountCents?: number;
+  /**
+   * Descontos promocionais concedidos neste pagamento, em
+   * centavos (demonstrativo gravado no pagamento: parcelas pagas
+   * nunca são recalculadas).
+   */
+  promoDiscountCents?: number;
+  /** Demonstrativo dos descontos promocionais aplicados. */
+  promoDiscountsApplied?: Array<{ description: string; amountCents: number }>;
+  /** Nº da parcela no período (modo parcelas; snapshot da criação). */
+  installmentIndex?: number;
+  /** Total de parcelas do período (modo parcelas). */
+  installmentTotal?: number;
   /** Natureza da cobrança (ausente = mensalidade). */
   kind?: PaymentKind;
   /** Rótulo da cobrança (ex.: "Acerto de rescisão"). */
@@ -117,6 +129,14 @@ export interface UpdatePaymentInput {
   paymentMethod?: PaymentMethod;
   /** Desconto de pontualidade concedido, em centavos (0 limpa o desconto). */
   discountCents?: number;
+  /** Descontos promocionais concedidos, em centavos (0 limpa). */
+  promoDiscountCents?: number;
+  /** Demonstrativo dos descontos promocionais ([] limpa). */
+  promoDiscountsApplied?: Array<{ description: string; amountCents: number }>;
+  /** Nº da parcela no período (modo parcelas). */
+  installmentIndex?: number;
+  /** Total de parcelas do período (modo parcelas). */
+  installmentTotal?: number;
   /** @deprecated Valor pago legado em reais decimais (transição). */
   paidValue?: number;
   paidAtDate?: CivilDate;

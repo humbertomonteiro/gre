@@ -42,11 +42,15 @@ import {
 } from "@/core/application/money/money";
 import { usePricingSettings } from "@/app/contexts/PricingSettingsContext";
 import PricingPlanFields, {
+  installmentPlanSuggestion,
   parseDurationValue,
   planSuggestion,
+  remainingInstallments,
+  selectedSemester,
 } from "@/app/components/PricingPlanFields";
 import { buildPricingPlan } from "@/core/application/pricing/pricing";
-import { compareCivilDates, startMonthShortLabel, todayCivil } from "@/core/application/dates/civilDate";
+import { ContractEntryKind } from "@/core/application/contract/contract";
+import { compareCivilDates, parseCivilDate, startMonthShortLabel, todayCivil } from "@/core/application/dates/civilDate";
 
 export default function NewStudentPage() {
   const router = useRouter();
@@ -74,6 +78,8 @@ export default function NewStudentPage() {
     supportStartDate: todayCivil(),
     contractDurationMonths: "indefinido",
     educationLevel: "",
+    contractSemester: "",
+    contractEntryKind: "entrante" as ContractEntryKind,
     contractStartDate: todayCivil(),
     address: "",
     cognitiveDifficulty: "",
@@ -93,24 +99,73 @@ export default function NewStudentPage() {
     });
   };
 
-  // Ao escolher nível + duração, a mensalidade da tabela é
-  // aplicada automaticamente; o campo continua editável.
+  const isInstallments = pricingSettings.billingMode === "parcelas-semestre";
+
+  /** Início do período letivo: entrada do aluno ou início das aulas. */
+  const periodStartFor = (entryDate: string, semesterName: string) => {
+    const semester = selectedSemester(pricingSettings, semesterName, entryDate);
+    if (!semester || !parseCivilDate(entryDate)) return entryDate;
+    return compareCivilDates(entryDate, semester.startDate) > 0
+      ? entryDate
+      : semester.startDate;
+  };
+
+  // Ao escolher nível + duração/parcelas, o valor da tabela é
+  // aplicado automaticamente; o campo continua editável.
   const applyPlanSuggestion = (
     level: string,
     durationValue: string,
-    startDate: string
+    startDate: string,
+    semesterName = formData.contractSemester
   ) => {
-    const suggestion = planSuggestion(
-      pricingSettings,
-      startDate,
-      level,
-      durationValue
-    );
+    const suggestion = isInstallments
+      ? installmentPlanSuggestion(
+          pricingSettings,
+          formData.supportStartDate,
+          level,
+          semesterName,
+          durationValue
+        )
+      : planSuggestion(pricingSettings, startDate, level, durationValue);
     if (suggestion) {
       setFormData((prev) => ({
         ...prev,
         monthlyPayment: formatCentsInput(suggestion.monthlyCents),
       }));
+    }
+  };
+
+  /**
+   * Modo parcelas: ao mudar entrada/semestre, recalcula o nº de
+   * parcelas restantes, o início do contrato e (entrante) o dia
+   * de vencimento padrão = dia do início do período.
+   */
+  const syncInstallmentDefaults = (
+    entryDate: string,
+    semesterName: string,
+    entryKind: ContractEntryKind,
+    level: string
+  ) => {
+    const remaining = remainingInstallments(
+      pricingSettings,
+      semesterName,
+      entryDate
+    );
+    const periodStart = periodStartFor(entryDate, semesterName);
+    const semester = selectedSemester(pricingSettings, semesterName, entryDate);
+    setFormData((prev) => ({
+      ...prev,
+      contractSemester: semester?.name ?? semesterName,
+      contractStartDate: periodStart,
+      contractDurationMonths:
+        remaining > 0 ? String(remaining) : prev.contractDurationMonths,
+      paymentDay:
+        entryKind === "entrante"
+          ? String(parseCivilDate(periodStart)?.day ?? prev.paymentDay)
+          : prev.paymentDay,
+    }));
+    if (remaining > 0) {
+      applyPlanSuggestion(level, String(remaining), periodStart, semester?.name ?? semesterName);
     }
   };
 
@@ -176,19 +231,54 @@ export default function NewStudentPage() {
         contractDurationMonths: parseDurationValue(
           formData.contractDurationMonths
         ),
+        ...(isInstallments
+          ? (() => {
+              const semester = selectedSemester(
+                pricingSettings,
+                formData.contractSemester,
+                formData.supportStartDate
+              );
+              const installments = parseDurationValue(
+                formData.contractDurationMonths
+              );
+              return semester && installments
+                ? {
+                    contractBillingMode: "parcelas-semestre" as const,
+                    contractSemester: {
+                      name: semester.name,
+                      startDate: semester.startDate,
+                      endDate: semester.endDate,
+                      note: semester.note,
+                    },
+                    contractInstallments: installments,
+                    contractEntryKind: formData.contractEntryKind,
+                  }
+                : {};
+            })()
+          : {}),
         educationLevel: formData.educationLevel || null,
         pricingPlan: (() => {
-          const suggestion = planSuggestion(
-            pricingSettings,
-            formData.contractStartDate || formData.supportStartDate,
-            formData.educationLevel,
-            formData.contractDurationMonths
-          );
+          const suggestion = isInstallments
+            ? installmentPlanSuggestion(
+                pricingSettings,
+                formData.supportStartDate,
+                formData.educationLevel,
+                formData.contractSemester,
+                formData.contractDurationMonths
+              )
+            : planSuggestion(
+                pricingSettings,
+                formData.contractStartDate || formData.supportStartDate,
+                formData.educationLevel,
+                formData.contractDurationMonths
+              );
           return suggestion && monthlyPaymentCents > 0
             ? buildPricingPlan(suggestion, monthlyPaymentCents)
             : null;
         })(),
-        contractStartDate: formData.contractStartDate || formData.supportStartDate,
+        contractStartDate: isInstallments
+          ? periodStartFor(formData.supportStartDate, formData.contractSemester)
+          : formData.contractStartDate || formData.supportStartDate,
         address: formData.address || null,
         cognitiveDifficulty: formData.cognitiveDifficulty || null,
       });
@@ -563,7 +653,7 @@ export default function NewStudentPage() {
               {/* Mensalidade */}
               <FormField
                 name="monthlyPayment"
-                label="Mensalidade"
+                label={isInstallments ? "Valor da parcela" : "Mensalidade"}
                 required
                 error={fieldErrors.monthlyPayment}
               >
@@ -627,9 +717,18 @@ export default function NewStudentPage() {
                       value={formData.supportStartDate}
                       onChange={(e) => {
                         handleChange("supportStartDate", e.target.value);
-                        // O contrato acompanha o início do atendimento
-                        // até ser ajustado manualmente.
-                        if (formData.contractStartDate === formData.supportStartDate) {
+                        if (isInstallments) {
+                          syncInstallmentDefaults(
+                            e.target.value,
+                            formData.contractSemester,
+                            formData.contractEntryKind,
+                            formData.educationLevel
+                          );
+                        } else if (
+                          formData.contractStartDate === formData.supportStartDate
+                        ) {
+                          // O contrato acompanha o início do atendimento
+                          // até ser ajustado manualmente.
                           handleChange("contractStartDate", e.target.value);
                         }
                       }}
@@ -677,7 +776,9 @@ export default function NewStudentPage() {
                   );
                 }}
                 contractStartDate={
-                  formData.contractStartDate || formData.supportStartDate
+                  isInstallments
+                    ? formData.supportStartDate
+                    : formData.contractStartDate || formData.supportStartDate
                 }
                 monthlyCents={parseMoneyInput(formData.monthlyPayment)}
                 onApplySuggestion={(suggestion) =>
@@ -687,8 +788,29 @@ export default function NewStudentPage() {
                   )
                 }
                 disabled={isLoading}
+                semesterName={formData.contractSemester}
+                onSemesterChange={(name) => {
+                  handleChange("contractSemester", name);
+                  syncInstallmentDefaults(
+                    formData.supportStartDate,
+                    name,
+                    formData.contractEntryKind,
+                    formData.educationLevel
+                  );
+                }}
+                entryKind={formData.contractEntryKind}
+                onEntryKindChange={(kind) => {
+                  handleChange("contractEntryKind", kind);
+                  syncInstallmentDefaults(
+                    formData.supportStartDate,
+                    formData.contractSemester,
+                    kind,
+                    formData.educationLevel
+                  );
+                }}
               />
 
+              {!isInstallments && (
               <FormField
                 name="contractStartDate"
                 label="Início do Contrato"
@@ -714,6 +836,7 @@ export default function NewStudentPage() {
                   />
                 </div>
               </FormField>
+              )}
 
               {/* Dificuldade Cognitiva */}
               <div className="md:col-span-3">
