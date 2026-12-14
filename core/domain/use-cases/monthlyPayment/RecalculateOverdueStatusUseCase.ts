@@ -5,6 +5,10 @@ import {
   compareCivilDates,
   todayCivil,
 } from "../../../application/dates/civilDate";
+import {
+  PricingSettings,
+  PricingSettingsReader,
+} from "../../../application/pricing/pricing";
 
 /**
  * Transiciona registros "pending" cujo vencimento já passou para "overdue",
@@ -20,7 +24,10 @@ import {
  * começar, e um registro retroativo indevido não vira atraso.
  */
 export class RecalculateOverdueStatusUseCase {
-  constructor(private readonly repo: MonthlyPaymentRepository) {}
+  constructor(
+    private readonly repo: MonthlyPaymentRepository,
+    private readonly pricingReader?: PricingSettingsReader
+  ) {}
 
   async execute(
     payments: MonthlyPayment[],
@@ -29,6 +36,21 @@ export class RecalculateOverdueStatusUseCase {
   ): Promise<Result<void>> {
     try {
       const today = todayCivil(now);
+      // Calendário letivo pela configuração atual da escola
+      // (cache por dono; os pagamentos são de um único dono no cron).
+      const pricingCache = new Map<string, PricingSettings | null>();
+      const pricingFor = async (
+        userId: string
+      ): Promise<PricingSettings | null> => {
+        if (!this.pricingReader) return null;
+        if (!pricingCache.has(userId)) {
+          pricingCache.set(
+            userId,
+            await this.pricingReader.findPricingSettings(userId)
+          );
+        }
+        return pricingCache.get(userId) ?? null;
+      };
       for (const payment of payments) {
         if (payment.status !== "pending") continue;
 
@@ -42,7 +64,11 @@ export class RecalculateOverdueStatusUseCase {
           // contrato; as mensalidades seguem a interseção.
           if (
             !payment.isSettlementCharge &&
-            !student.isMonthInContract(payment.month, payment.year)
+            !student.isMonthInContract(
+              payment.month,
+              payment.year,
+              await pricingFor(payment.userId)
+            )
           )
             continue;
           if (compareCivilDates(payment.dueDate, student.supportStartDate) < 0)

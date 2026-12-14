@@ -41,11 +41,14 @@ export function lateFeeRuleFromConfig(config: {
 }
 
 /** Descrição curta da multa ("multa de 2% sobre a mensalidade"). */
-export function describeLateFee(rule: LateFeeRule | null | undefined): string {
+export function describeLateFee(
+  rule: LateFeeRule | null | undefined,
+  chargeNoun: "mensalidade" | "parcela" = "mensalidade"
+): string {
   if (!rule) return `multa de ${LATE_FEE_GAP}`;
   switch (rule.kind) {
     case "percent":
-      return `multa de ${formatPercent(rule.percent)} sobre a mensalidade por mês corrido de atraso`;
+      return `multa de ${formatPercent(rule.percent)} sobre a ${chargeNoun} por mês corrido de atraso`;
     case "fixed":
       return `multa de ${formatCents(rule.amountCents)}`;
     case "fixedPerMonth":
@@ -55,11 +58,15 @@ export function describeLateFee(rule: LateFeeRule | null | undefined): string {
 
 /**
  * Cláusula completa de atraso para o contrato, refletindo a regra
- * configurada. Sem regra, a multa vira lacuna sublinhada.
+ * configurada. Sem regra, a multa vira lacuna sublinhada. No modo
+ * parcelas, `chargeNoun` troca "mensalidade" por "parcela".
  */
-export function lateFeeClause(rule: LateFeeRule | null | undefined): string {
+export function lateFeeClause(
+  rule: LateFeeRule | null | undefined,
+  chargeNoun: "mensalidade" | "parcela" = "mensalidade"
+): string {
   return (
-    `Em caso de atraso no pagamento da mensalidade, incidirá ${describeLateFee(rule)}, ` +
+    `Em caso de atraso no pagamento da ${chargeNoun}, incidirá ${describeLateFee(rule, chargeNoun)}, ` +
     `sem prejuízo da cobrança dos valores devidos. Eventuais descontos somente serão ` +
     `válidos quando expressamente combinados entre as partes e registrados no ` +
     `controle financeiro.`

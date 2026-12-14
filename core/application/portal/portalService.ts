@@ -33,6 +33,7 @@ import {
   promoValueLabel,
 } from "@/core/application/pricing/promotionalDiscounts";
 import type { PricingSettingsReader } from "@/core/infra/firebase-admin/repositories/AdminPricingSettingsRepository";
+import type { PricingSettings } from "@/core/application/pricing/pricing";
 import type {
   LateFeeConfig,
   LateFeeConfigReader,
@@ -349,12 +350,19 @@ export class PortalService {
     month: number,
     year: number,
     grossCents: number,
-    isSettlementCharge: boolean
+    isSettlementCharge: boolean,
+    pricing?: PricingSettings | null
   ) {
     const fields = this.contractFields(student);
     const installment = isSettlementCharge
       ? null
-      : installmentInfoFor(fields, student.supportStartDate, month, year);
+      : installmentInfoFor(
+          fields,
+          student.supportStartDate,
+          month,
+          year,
+          pricing
+        );
     const promo = isSettlementCharge
       ? { items: [], totalCents: 0, netCents: grossCents }
       : promoDiscountsForCompetence(
@@ -374,7 +382,8 @@ export class PortalService {
    */
   private validPayments(
     student: PortalStudentRecord,
-    payments: Awaited<ReturnType<PortalRepository["findPaymentsByStudentId"]>>
+    payments: Awaited<ReturnType<PortalRepository["findPaymentsByStudentId"]>>,
+    pricing?: PricingSettings | null
   ) {
     if (!isCivilDate(student.supportStartDate)) return payments;
     const start = student.supportStartDate;
@@ -383,7 +392,7 @@ export class PortalService {
       (p) =>
         p.kind === "acerto-rescisao" ||
         (!isMonthBeforeStart(start, p.month, p.year) &&
-          isMonthInContract(fields, start, p.month, p.year))
+          isMonthInContract(fields, start, p.month, p.year, pricing))
     );
   }
 
@@ -397,12 +406,18 @@ export class PortalService {
   private scheduledPayments(
     student: PortalStudentRecord,
     recorded: PortalPaymentView[],
-    onTimeDiscountCents: number
+    onTimeDiscountCents: number,
+    pricing?: PricingSettings | null
   ): PortalPaymentView[] {
     if (!isCivilDate(student.supportStartDate)) return [];
     const start = student.supportStartDate;
     const fields = this.contractFields(student);
-    const info = contractInfoOf(fields, start, todayCivil(new Date(this.now())));
+    const info = contractInfoOf(
+      fields,
+      start,
+      todayCivil(new Date(this.now())),
+      pricing
+    );
     if (info.status === "rescindido") return [];
 
     const recordedKeys = new Set(
@@ -424,7 +439,7 @@ export class PortalService {
     ) {
       if (recordedKeys.has(key)) continue;
       const { year, month } = competenceFromKey(key);
-      if (!isMonthInContract(fields, start, month, year)) continue;
+      if (!isMonthInContract(fields, start, month, year, pricing)) continue;
       const period =
         info.billingMode === "parcelas-semestre"
           ? periodForCompetence(info.periods, month, year)
@@ -438,7 +453,8 @@ export class PortalService {
         month,
         year,
         student.monthlyPaymentCents,
-        false
+        false,
+        pricing
       );
       const discount = Math.min(onTimeDiscountCents, promo.netCents);
       scheduled.push({
@@ -472,7 +488,8 @@ export class PortalService {
     student: PortalStudentRecord,
     payment: Awaited<ReturnType<PortalRepository["findPaymentsByStudentId"]>>[number],
     lateFee: LateFeeConfig,
-    onTimeDiscountCents = 0
+    onTimeDiscountCents = 0,
+    pricing?: PricingSettings | null
   ): PortalPaymentView {
     const isSettlementCharge = payment.kind === "acerto-rescisao";
     const { installment, promo } = this.installmentAndPromo(
@@ -480,7 +497,8 @@ export class PortalService {
       payment.month,
       payment.year,
       payment.expectedValueCents,
-      isSettlementCharge
+      isSettlementCharge,
+      pricing
     );
     // Parcela paga: vale o demonstrativo gravado no pagamento.
     const promoDiscounts =
@@ -583,15 +601,15 @@ export class PortalService {
       : null;
     const onTimeDiscountCents = pricing?.onTimeDiscountCents ?? 0;
     const paymentsRaw = await this.repo.findPaymentsByStudentId(studentId);
-    const recorded = this.validPayments(student, paymentsRaw).map((p) =>
-      this.toPaymentView(student, p, lateFee, onTimeDiscountCents)
+    const recorded = this.validPayments(student, paymentsRaw, pricing).map(
+      (p) => this.toPaymentView(student, p, lateFee, onTimeDiscountCents, pricing)
     );
     // Cronograma: competências do contrato ainda sem registro
     // aparecem como parcelas previstas (a família da pré-matrícula
     // enxerga os vencimentos futuros; nada aqui é cobrança vencida).
     const payments = [
       ...recorded,
-      ...this.scheduledPayments(student, recorded, onTimeDiscountCents),
+      ...this.scheduledPayments(student, recorded, onTimeDiscountCents, pricing),
     ].sort((a, b) => a.year - b.year || a.month - b.month);
 
     const totals = payments.reduce(
@@ -626,7 +644,8 @@ export class PortalService {
       ? contractInfoOf(
           this.contractFields(student),
           student.supportStartDate,
-          todayCivil(new Date(this.now()))
+          todayCivil(new Date(this.now())),
+          pricing
         )
       : null;
     const notStarted = contractInfo?.notStarted ?? summary.notStarted;
@@ -726,9 +745,13 @@ export class PortalService {
     isSettlementCharge: boolean;
   }> {
     const student = await this.requireStudentAccess(context, studentId);
+    const pricing = this.pricingReader
+      ? await this.pricingReader.findPricingSettings(student.userId)
+      : null;
     const payments = this.validPayments(
       student,
-      await this.repo.findPaymentsByStudentId(studentId)
+      await this.repo.findPaymentsByStudentId(studentId),
+      pricing
     );
     const payment = payments.find((p) => p.id === paymentId);
     if (!payment || payment.status !== "paid") {
@@ -741,7 +764,8 @@ export class PortalService {
       payment.month,
       payment.year,
       payment.expectedValueCents,
-      isSettlementCharge
+      isSettlementCharge,
+      pricing
     );
     const installmentIndex = payment.installmentIndex ?? installment?.index;
     const installmentTotal = payment.installmentTotal ?? installment?.total;

@@ -809,6 +809,71 @@ describe("parcelas do semestre e descontos promocionais", () => {
     expect(text).toContain("Descontos concedidos");
   });
 
+  it("vigência fala em parcelas com término no fim das aulas, sem 'mensalidade'", () => {
+    const doc = buildDocument("contrato", ctx({ student: parcelasStudent }));
+    const text = sectionsText(doc);
+    expect(text).toContain(
+      "com término no fim das aulas do semestre, em 15 de julho de 2026, totalizando 7 parcelas"
+    );
+    expect(text).toContain("Valor da parcela");
+    expect(text).toContain(
+      "As parcelas são devidas mensalmente dentro do período letivo"
+    );
+    expect(text).toContain("Efetuar o pagamento da parcela");
+    expect(text).toContain("pagamento das parcelas referentes aos meses");
+    expect(text).not.toContain("Mensalidade do plano");
+    expect(text.toLowerCase()).not.toContain("mensalidade");
+  });
+
+  it("pré-matrícula em parcelas não fala em mensalidades devidas", () => {
+    const future: StudentProps = {
+      ...parcelasStudent,
+      supportStartDate: "2027-01-18",
+      contractStartDate: "2027-01-18",
+      contractSemester: {
+        name: "1º semestre",
+        startDate: "2027-01-18",
+        endDate: "2027-07-15",
+        note: "Julho: aulas até 15/07; após essa data, colônia de férias.",
+      },
+    };
+    const doc = buildDocument("contrato", ctx({ student: future }));
+    const text = sectionsText(doc);
+    expect(text).toContain("não havendo parcelas devidas antes dela");
+    expect(text).not.toContain("mensalidades devidas");
+  });
+
+  it("término do documento segue o calendário configurado (15/07 → 16/07)", () => {
+    const future: StudentProps = {
+      ...parcelasStudent,
+      supportStartDate: "2027-01-18",
+      contractStartDate: "2027-01-18",
+      contractSemester: {
+        name: "1º semestre",
+        startDate: "2027-01-18",
+        endDate: "2027-07-15",
+        note: "Julho: aulas até 15/07; após essa data, colônia de férias.",
+      },
+    };
+    const pricing = defaultPricingSettings("dono-1", 2027);
+    pricing.billingMode = "parcelas-semestre";
+    pricing.semesters = pricing.semesters.map((semester) =>
+      semester.name === "1º semestre"
+        ? { ...semester, startDate: "2027-01-18", endDate: "2027-07-16" }
+        : semester
+    );
+    const doc = buildDocument(
+      "contrato",
+      ctx({ student: future, pricing })
+    );
+    const text = sectionsText(doc);
+    expect(text).toContain(
+      "com término no fim das aulas do semestre, em 16 de julho de 2027, totalizando 7 parcelas"
+    );
+    expect(text).toContain("Parcela 7 de 7");
+    expect(text).not.toContain("17 de agosto");
+  });
+
   it("recibo discrimina desconto promocional e de pontualidade", () => {
     const doc = buildDocument(
       "recibo",

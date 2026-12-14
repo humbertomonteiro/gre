@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useMonthlyPayment, StudentPaymentView } from "@/app/contexts/MonthlyPaymentContext";
 import { useStudent } from "@/app/contexts/StudentsContext";
+import { usePricingSettings } from "@/app/contexts/PricingSettingsContext";
 import { useClasse } from "@/app/contexts/ClassesContext";
 import FinanceDetailModal from "@/app/components/finance/FinanceDetailModal";
 import {
@@ -1078,6 +1079,7 @@ export default function FinancePage() {
     refresh: refreshStudents,
   } = useStudent();
   const { classes } = useClasse();
+  const { settings: pricingSettings } = usePricingSettings();
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<FinanceStatusFilter>("all");
@@ -1126,7 +1128,7 @@ export default function FinancePage() {
 
   // Contratos vencendo em até 30 dias ou já vencidos sem renovação.
   const contractsNeedingAttention = students.filter(
-    (s) => s.contractInfo().needsAttention
+    (s) => s.contractInfo(undefined, pricingSettings).needsAttention
   );
 
   const pctRecebido =
@@ -1267,7 +1269,7 @@ export default function FinancePage() {
                     :{" "}
                     {contractsNeedingAttention
                       .map((s) => {
-                        const info = s.contractInfo();
+                        const info = s.contractInfo(undefined, pricingSettings);
                         return info.status === "vencido"
                           ? `${s.name} (vencido em ${formatCivilDateBR(info.endDate!)})`
                           : `${s.name} (vence em ${info.daysToEnd} dia${info.daysToEnd === 1 ? "" : "s"})`;

@@ -22,6 +22,10 @@ import {
   LateFeeConfig,
   LateFeeConfigReader,
 } from "../../../application/finance/financeSettings";
+import {
+  PricingSettings,
+  PricingSettingsReader,
+} from "../../../application/pricing/pricing";
 
 /**
  * Lembrete não enviado, com o motivo (nunca marcado como enviado).
@@ -66,8 +70,21 @@ export class SendPaymentRemindersUseCase {
     private readonly repo: MonthlyPaymentRepository,
     private readonly channelResolver: WhatsAppChannelResolver,
     private readonly emailProvider?: EmailProvider,
-    private readonly lateFeeReader?: LateFeeConfigReader
+    private readonly lateFeeReader?: LateFeeConfigReader,
+    private readonly pricingReader?: PricingSettingsReader
   ) {}
+
+  /** Configuração de preços do dono (null sem leitor). */
+  private async pricingFor(
+    userId: string,
+    cache: Map<string, PricingSettings | null>
+  ): Promise<PricingSettings | null> {
+    if (!this.pricingReader) return null;
+    if (!cache.has(userId)) {
+      cache.set(userId, await this.pricingReader.findPricingSettings(userId));
+    }
+    return cache.get(userId) ?? null;
+  }
 
   /** Configuração de multa do dono (padrão histórico sem leitor). */
   private async lateFeeFor(
@@ -96,6 +113,7 @@ export class SendPaymentRemindersUseCase {
       };
 
       const lateFeeCache = new Map<string, LateFeeConfig>();
+      const pricingCache = new Map<string, PricingSettings | null>();
 
       for (const payment of payments) {
         const whatsappType = payment.determineReminderType(now, "whatsapp");
@@ -127,7 +145,13 @@ export class SendPaymentRemindersUseCase {
           if (emailType) skip("email", "antes-do-inicio");
           continue;
         }
-        if (!student.isMonthInContract(payment.month, payment.year)) {
+        if (
+          !student.isMonthInContract(
+            payment.month,
+            payment.year,
+            await this.pricingFor(payment.userId, pricingCache)
+          )
+        ) {
           if (whatsappType) skip("whatsapp", "fora-do-contrato");
           if (emailType) skip("email", "fora-do-contrato");
           continue;

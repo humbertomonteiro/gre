@@ -42,7 +42,10 @@ import {
   ContractDurationMonths,
 } from "../../application/contract/contract";
 import { PaymentHistory } from "../../types/entities";
-import { normalizePricingPlan } from "../../application/pricing/pricing";
+import {
+  PricingSettings,
+  normalizePricingPlan,
+} from "../../application/pricing/pricing";
 import {
   PromotionalDiscount,
   normalizePromoDiscount,
@@ -925,9 +928,16 @@ export class Student {
     return this.props.promotionalDiscounts ?? [];
   }
 
-  /** Visão completa do contrato (status derivado das datas). */
-  public contractInfo(today?: Parameters<typeof contractInfoOf>[2]): ContractInfo {
-    return contractInfoOf(this.props, this.props.supportStartDate, today);
+  /**
+   * Visão completa do contrato (status derivado das datas). Com
+   * `pricing`, o calendário letivo segue a configuração atual da
+   * escola (término e parcelas refletem o fim das aulas vigente).
+   */
+  public contractInfo(
+    today?: Parameters<typeof contractInfoOf>[2],
+    pricing?: PricingSettings | null
+  ): ContractInfo {
+    return contractInfoOf(this.props, this.props.supportStartDate, today, pricing);
   }
 
   /**
@@ -935,12 +945,17 @@ export class Student {
    * existe mensalidade (nem atraso): a cobrança é baseada no
    * contrato.
    */
-  public isMonthInContract(month: number, year: number): boolean {
+  public isMonthInContract(
+    month: number,
+    year: number,
+    pricing?: PricingSettings | null
+  ): boolean {
     return isMonthInContract(
       this.props,
       this.props.supportStartDate,
       month,
-      year
+      year,
+      pricing
     );
   }
 
@@ -969,10 +984,18 @@ export class Student {
    * antes do início das aulas). Competência fora de período não
    * tem parcela.
    */
-  public dueDateInMonth(month: number, year: number): CivilDate | null {
+  public dueDateInMonth(
+    month: number,
+    year: number,
+    pricing?: PricingSettings | null
+  ): CivilDate | null {
     if (this.props.contractBillingMode === "parcelas-semestre") {
       if (!this.hasStartedByMonth(month, year)) return null;
-      const periods = contractPeriods(this.props, this.props.supportStartDate);
+      const periods = contractPeriods(
+        this.props,
+        this.props.supportStartDate,
+        pricing
+      );
       const period = periodForCompetence(periods, month, year);
       if (!period) return null;
       return dueDateForInstallment(period, this.props.paymentDay, month, year);
@@ -988,20 +1011,23 @@ export class Student {
   /** Parcela da competência ("parcela X de N") no modo parcelas. */
   public installmentInfo(
     month: number,
-    year: number
+    year: number,
+    pricing?: PricingSettings | null
   ): InstallmentInfo | null {
     return installmentInfoFor(
       this.props,
       this.props.supportStartDate,
       month,
-      year
+      year,
+      pricing
     );
   }
 
   /** Renova o contrato pelo período escolhido (reativa se rescindido). */
   public renewContract(
     durationMonths: ContractDurationMonths,
-    semesterInput?: RenewSemesterInput
+    semesterInput?: RenewSemesterInput,
+    pricing?: PricingSettings | null
   ): Result<Student> {
     return this.update(
       renewContractFields(
@@ -1009,7 +1035,8 @@ export class Student {
         this.props.supportStartDate,
         durationMonths,
         undefined,
-        semesterInput
+        semesterInput,
+        pricing
       )
     );
   }
@@ -1021,7 +1048,8 @@ export class Student {
   public terminateContract(
     terminatedAt: string,
     reason?: string | null,
-    terminationFee?: TerminationFeeSnapshot | null
+    terminationFee?: TerminationFeeSnapshot | null,
+    pricing?: PricingSettings | null
   ): Result<Student> {
     if (!isCivilDate(terminatedAt)) {
       return Result.failure<Student>(
@@ -1038,7 +1066,8 @@ export class Student {
         terminatedAt,
         reason,
         undefined,
-        terminationFee
+        terminationFee,
+        pricing
       )
     );
   }

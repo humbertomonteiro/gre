@@ -85,6 +85,7 @@ import PricingPlanFields, {
 import { buildPricingPlan } from "@/core/application/pricing/pricing";
 import {
   PromotionalDiscount,
+  promoDiscountsForCompetence,
   promoScopeLabel,
   promoValueLabel,
 } from "@/core/application/pricing/promotionalDiscounts";
@@ -103,7 +104,9 @@ import { makeUpsertMonthlyPaymentUseCase } from "@/core/main/factories/monthlyPa
 import {
   CONTRACT_ENTRY_KIND_LABELS,
   ContractEntryKind,
+  ContractInfo,
   contractDurationLabel,
+  dueDateForInstallment,
   installmentsLabel,
   ContractDurationMonths,
 } from "@/core/application/contract/contract";
@@ -205,6 +208,9 @@ export default function StudentDetailsCard({
   const [contractMonthlyText, setContractMonthlyText] = useState("");
   const [renewLevel, setRenewLevel] = useState("");
   const [renewMonthlyText, setRenewMonthlyText] = useState("");
+  // Conversão de contrato de mensalidades para parcelas (escola
+  // no modo parcelas, contrato ainda no modo antigo).
+  const [convertingContract, setConvertingContract] = useState(false);
   // Parcelas por semestre: semestre/entrada dos formulários.
   const [contractSemesterName, setContractSemesterName] = useState("");
   const [contractEntryKindState, setContractEntryKindState] =
@@ -247,6 +253,7 @@ export default function StudentDetailsCard({
     setNoticeBody("");
     setNoticeErrors({});
     setContractAction("none");
+    setConvertingContract(false);
     setTerminationReason("");
   }
 
@@ -577,6 +584,7 @@ export default function StudentDetailsCard({
       }
       updateStudent(result.value);
       setContractAction("none");
+      setConvertingContract(false);
       toast.success(successMessage);
     } catch (error) {
       toast.error(
@@ -639,7 +647,9 @@ export default function StudentDetailsCard({
             { installmentsMode: true, semesterName: semester.name }
           ),
         },
-        "Contrato atualizado."
+        convertingContract
+          ? "Contrato convertido para parcelas do semestre."
+          : "Contrato atualizado."
       );
       return;
     }
@@ -662,7 +672,7 @@ export default function StudentDetailsCard({
 
   /** Início do novo período na renovação (para a sugestão da tabela). */
   const renewalStartDate = (): string => {
-    const contract = student.contractInfo();
+    const contract = student.contractInfo(undefined, pricingSettings);
     if (contract.status === "vigente" && contract.endDate) {
       return addDaysCivil(contract.endDate, 1);
     }
@@ -671,7 +681,7 @@ export default function StudentDetailsCard({
 
   /** Início do período da renovação por parcelas (semestre escolhido). */
   const renewalPeriodStart = (semesterName: string): string => {
-    const contract = student.contractInfo();
+    const contract = student.contractInfo(undefined, pricingSettings);
     const semester = selectedSemester(
       pricingSettings,
       semesterName,
@@ -708,16 +718,20 @@ export default function StudentDetailsCard({
         toast.error("Escolha o semestre letivo e o número de parcelas.");
         return;
       }
-      const renewed = student.renewContract(installments, {
-        semester: {
-          name: semester.name,
-          startDate: semester.startDate,
-          endDate: semester.endDate,
-          note: semester.note,
-        },
+      const renewed = student.renewContract(
         installments,
-        entryKind: renewEntryKindState,
-      });
+        {
+          semester: {
+            name: semester.name,
+            startDate: semester.startDate,
+            endDate: semester.endDate,
+            note: semester.note,
+          },
+          installments,
+          entryKind: renewEntryKindState,
+        },
+        pricingSettings
+      );
       if (!renewed.isSuccess || !renewed.value) {
         toast.error(
           friendlyErrorMessage(renewed.error, "Não foi possível renovar o contrato.")
@@ -746,7 +760,11 @@ export default function StudentDetailsCard({
       );
       return;
     }
-    const renewed = student.renewContract(parseDuration(renewDuration));
+    const renewed = student.renewContract(
+      parseDuration(renewDuration),
+      undefined,
+      pricingSettings
+    );
     if (!renewed.isSuccess || !renewed.value) {
       toast.error(
         friendlyErrorMessage(renewed.error, "Não foi possível renovar o contrato.")
@@ -775,7 +793,7 @@ export default function StudentDetailsCard({
    * efetiva considera renovações (início → término).
    */
   const cancellationFee = () => {
-    const info = student.contractInfo();
+    const info = student.contractInfo(undefined, pricingSettings);
     const parsedPercent = Number(
       feePercentText.replace(/\./g, "").replace(",", ".")
     );
@@ -865,7 +883,8 @@ export default function StudentDetailsCard({
     const terminated = student.terminateContract(
       terminationDate,
       terminationReason.trim() || null,
-      toTerminationFeeSnapshot(fee)
+      toTerminationFeeSnapshot(fee),
+      pricingSettings
     );
     if (!terminated.isSuccess || !terminated.value) {
       toast.error(
@@ -973,12 +992,69 @@ export default function StudentDetailsCard({
 
   // ── Descontos promocionais ─────────────────────────────────────────────
 
+  /** Cronograma resumido das parcelas (aba Contrato, modo parcelas). */
+  const installmentScheduleRows = (
+    contract: ContractInfo
+  ): Array<{
+    key: string;
+    label: string;
+    dueDate: string;
+    netCents: number;
+    promoCents: number;
+  }> => {
+    const rows: Array<{
+      key: string;
+      label: string;
+      dueDate: string;
+      netCents: number;
+      promoCents: number;
+    }> = [];
+    for (const period of contract.periods) {
+      const start = parseCivilDate(period.startDate)!;
+      const end = parseCivilDate(period.endDate)!;
+      for (
+        let key = monthIndex(start.year, start.month);
+        key <= monthIndex(end.year, end.month);
+        key++
+      ) {
+        const month = (key % 12) + 1;
+        const year = Math.floor(key / 12);
+        const installment = student.installmentInfo(
+          month,
+          year,
+          pricingSettings
+        );
+        const dueDate = dueDateForInstallment(
+          period,
+          student.paymentDay,
+          month,
+          year
+        );
+        if (!installment || !dueDate) continue;
+        const promo = promoDiscountsForCompetence(
+          student.promotionalDiscounts,
+          month,
+          year,
+          student.monthlyPaymentCents
+        );
+        rows.push({
+          key: `${year}-${month}`,
+          label: `Parcela ${installment.index} de ${installment.total}`,
+          dueDate,
+          netCents: promo.netCents,
+          promoCents: promo.totalCents,
+        });
+      }
+    }
+    return rows;
+  };
+
   /** Competências do contrato para o escopo "parcela específica". */
   const promoCompetenceOptions = (): Array<{ value: string; label: string }> => {
-    const info = student.contractInfo();
+    const info = student.contractInfo(undefined, pricingSettings);
     const options: Array<{ value: string; label: string }> = [];
     const push = (month: number, year: number) => {
-      const installment = student.installmentInfo(month, year);
+      const installment = student.installmentInfo(month, year, pricingSettings);
       options.push({
         value: `${year}-${String(month).padStart(2, "0")}`,
         label: installment
@@ -1102,6 +1178,7 @@ export default function StudentDetailsCard({
   };
 
   const openContractEdit = () => {
+    setConvertingContract(false);
     setContractDuration(durationToValue(student.contractDurationMonths));
     setContractStart(student.contractStartDate);
     setContractLevel(student.educationLevel ?? "");
@@ -1132,6 +1209,50 @@ export default function StudentDetailsCard({
     setContractAction("edit");
   };
 
+  /**
+   * Conversão guiada: abre a edição já em modo parcelas, com o
+   * semestre do início do contrato, as parcelas restantes pela
+   * tabela e o valor sugerido — o usuário revisa e salva. O
+   * término passa a ser o fim das aulas do semestre.
+   */
+  const openConvertToInstallments = () => {
+    const contract = student.contractInfo(undefined, pricingSettings);
+    const semester = selectedSemester(
+      pricingSettings,
+      student.pricingPlan?.semesterName ?? "",
+      student.contractStartDate
+    );
+    const remaining = remainingInstallments(
+      pricingSettings,
+      semester?.name ?? "",
+      student.contractStartDate
+    );
+    const installments =
+      remaining > 0
+        ? remaining
+        : (student.pricingPlan?.months ?? student.contractDurationMonths ?? 1);
+    setContractStart(student.contractStartDate);
+    setContractLevel(student.educationLevel ?? student.pricingPlan?.level ?? "");
+    setContractSemesterName(semester?.name ?? "");
+    setContractDuration(String(installments));
+    // Pré-matrícula e quem ainda não começou entram como
+    // entrantes (1ª parcela no primeiro dia de aula); quem já
+    // está em aula converte como aluno antigo.
+    setContractEntryKindState(contract.notStarted ? "entrante" : "antigo");
+    const suggestion = installmentPlanSuggestion(
+      pricingSettings,
+      student.contractStartDate,
+      student.educationLevel ?? student.pricingPlan?.level ?? "",
+      semester?.name ?? "",
+      String(installments)
+    );
+    setContractMonthlyText(
+      formatCentsInput(suggestion?.monthlyCents ?? student.monthlyPaymentCents)
+    );
+    setConvertingContract(true);
+    setContractAction("edit");
+  };
+
   const openRenew = () => {
     setRenewLevel(student.educationLevel ?? "");
     if (schoolInstallments) {
@@ -1150,7 +1271,7 @@ export default function StudentDetailsCard({
       );
       setRenewSemesterName(semester?.name ?? "");
       setRenewEntryKindState(
-        student.contractInfo().status === "rescindido" ? "entrante" : "antigo"
+        student.contractInfo(undefined, pricingSettings).status === "rescindido" ? "entrante" : "antigo"
       );
       setRenewDuration(String(remaining > 0 ? remaining : 1));
       const suggestion = installmentPlanSuggestion(
@@ -2059,9 +2180,73 @@ export default function StudentDetailsCard({
             className="space-y-4"
           >
             {(() => {
-              const contract = student.contractInfo();
+              const contract = student.contractInfo(undefined, pricingSettings);
+              const needsConversion =
+                schoolInstallments &&
+                contract.billingMode !== "parcelas-semestre" &&
+                contract.status !== "rescindido";
+              const conversionSemester = needsConversion
+                ? selectedSemester(
+                    pricingSettings,
+                    student.pricingPlan?.semesterName ?? "",
+                    contract.startDate
+                  )
+                : null;
               return (
                 <>
+                  {needsConversion && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-3"
+                    >
+                      <p className="text-sm font-medium text-amber-900">
+                        Este contrato ainda está no modo mensalidades
+                      </p>
+                      <p className="text-sm text-amber-900">
+                        A escola cobra por parcelas do semestre letivo,
+                        mas este contrato foi criado no modo antigo: o
+                        término conta meses corridos a partir do início
+                        {contract.endDate
+                          ? ` (${formatDate(contract.endDate)})`
+                          : ""}
+                        . Converta para que o término siga o fim das
+                        aulas
+                        {conversionSemester
+                          ? ` do ${conversionSemester.name} (${formatDate(conversionSemester.endDate)})`
+                          : " do semestre"}{" "}
+                        e as cobranças virem parcelas do período letivo.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={openConvertToInstallments}
+                        className="flex items-center gap-2 min-h-11 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 text-sm"
+                      >
+                        <Edit className="w-4 h-4" aria-hidden="true" />
+                        Converter para parcelas do semestre
+                      </button>
+                    </div>
+                  )}
+                  {contract.billingMode === "parcelas-semestre" &&
+                    contract.semesterSource === "missing" &&
+                    contract.semester && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2"
+                      >
+                        <p className="text-sm font-medium text-amber-900">
+                          Semestre fora da configuração da escola
+                        </p>
+                        <p className="text-sm text-amber-900">
+                          O semestre {contract.semester.name} deste
+                          contrato não está mais nas configurações de
+                          preços. O término mostrado usa o calendário
+                          gravado no contrato (aulas até{" "}
+                          {formatDate(contract.semester.endDate)}). Recrie
+                          o semestre nas configurações ou edite o
+                          contrato para escolher outro semestre.
+                        </p>
+                      </div>
+                    )}
                   <div className="bg-slate-50 rounded-xl p-4 space-y-3">
                     <InfoRow
                       icon={FileText}
@@ -2116,7 +2301,9 @@ export default function StudentDetailsCard({
                       label="Término"
                       value={
                         contract.endDate
-                          ? formatDate(contract.endDate)
+                          ? contract.billingMode === "parcelas-semestre"
+                            ? `${formatDate(contract.endDate)} (fim das aulas do semestre)`
+                            : formatDate(contract.endDate)
                           : "Sem término (indefinido)"
                       }
                     />
@@ -2157,11 +2344,45 @@ export default function StudentDetailsCard({
                       />
                     )}
                     <p className="text-xs text-slate-500">
-                      A cobrança mensal só existe dentro do período do
-                      contrato. Meses fora do período não geram
-                      mensalidade nem atraso.
+                      {contract.billingMode === "parcelas-semestre"
+                        ? "As parcelas só existem dentro do período letivo do semestre contratado — o término acompanha o fim das aulas configurado para o semestre. Meses fora do período não geram parcela nem atraso."
+                        : "A cobrança mensal só existe dentro do período do contrato. Meses fora do período não geram mensalidade nem atraso."}
                     </p>
                   </div>
+
+                  {contract.billingMode === "parcelas-semestre" &&
+                    contract.periods.length > 0 && (
+                      <div className="bg-slate-50 rounded-xl p-4 space-y-2">
+                        <p className="text-sm font-medium text-slate-700">
+                          Cronograma de parcelas
+                        </p>
+                        <ul className="space-y-1">
+                          {installmentScheduleRows(contract).map((row) => (
+                            <li
+                              key={row.key}
+                              className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm text-slate-600"
+                            >
+                              <span>
+                                {row.label} · vence {formatDate(row.dueDate)}
+                              </span>
+                              <span className="font-medium text-slate-800">
+                                {formatCents(row.netCents)}
+                                {row.promoCents > 0
+                                  ? ` (desconto de ${formatCents(row.promoCents)})`
+                                  : ""}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {pricingSettings.onTimeDiscountCents > 0 && (
+                          <p className="text-xs text-slate-500">
+                            Pagando até o vencimento, cada parcela tem{" "}
+                            {formatCents(pricingSettings.onTimeDiscountCents)}{" "}
+                            de desconto de pontualidade.
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                   {contract.renewals.length > 0 && (
                     <div className="bg-slate-50 rounded-xl p-4 space-y-2">
@@ -2360,8 +2581,19 @@ export default function StudentDetailsCard({
                   {contractAction === "edit" && (
                     <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-4">
                       <p className="text-sm font-medium text-slate-700">
-                        Editar contrato
+                        {convertingContract
+                          ? "Converter para parcelas do semestre"
+                          : "Editar contrato"}
                       </p>
+                      {convertingContract && (
+                        <p className="text-sm text-slate-600">
+                          Revise o semestre, o número de parcelas e o
+                          valor. Ao salvar, o término passa a ser o fim
+                          das aulas do semestre e as cobranças viram
+                          parcelas do período letivo. Parcelas já pagas
+                          não são alteradas.
+                        </p>
+                      )}
                       <div className="grid md:grid-cols-2 gap-4">
                         <PricingPlanFields
                           settings={pricingSettings}
@@ -2490,7 +2722,10 @@ export default function StudentDetailsCard({
                       </p>
                       <div className="flex justify-end gap-2">
                         <button
-                          onClick={() => setContractAction("none")}
+                          onClick={() => {
+                            setContractAction("none");
+                            setConvertingContract(false);
+                          }}
                           disabled={isSavingContract}
                           className="min-h-11 px-4 py-2 text-slate-700 border border-slate-500 rounded-lg hover:bg-slate-100 text-sm disabled:opacity-50"
                         >

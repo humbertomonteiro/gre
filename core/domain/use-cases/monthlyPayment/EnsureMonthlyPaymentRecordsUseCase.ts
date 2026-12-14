@@ -1,6 +1,10 @@
 import { MonthlyPayment, Student } from "../../entities";
 import { Result, AppError } from "../../../errors";
 import { MonthlyPaymentRepository } from "../../../types/entities";
+import {
+  PricingSettings,
+  PricingSettingsReader,
+} from "../../../application/pricing/pricing";
 
 /**
  * Garante que exista um registro (ao menos "pending") para cada aluno
@@ -15,7 +19,10 @@ import { MonthlyPaymentRepository } from "../../../types/entities";
  * por `scripts/cleanup-retroactive-payments.mjs`).
  */
 export class EnsureMonthlyPaymentRecordsUseCase {
-  constructor(private readonly repo: MonthlyPaymentRepository) {}
+  constructor(
+    private readonly repo: MonthlyPaymentRepository,
+    private readonly pricingReader?: PricingSettingsReader
+  ) {}
 
   async execute(
     userId: string,
@@ -24,8 +31,15 @@ export class EnsureMonthlyPaymentRecordsUseCase {
     year: number
   ): Promise<Result<MonthlyPayment[]>> {
     try {
+      // O calendário letivo segue a configuração atual da escola:
+      // editar o fim das aulas muda quais competências têm parcela.
+      const pricing: PricingSettings | null = this.pricingReader
+        ? await this.pricingReader.findPricingSettings(userId)
+        : null;
       const eligible = students.filter(
-        (s) => s.hasStartedByMonth(month, year) && s.isMonthInContract(month, year)
+        (s) =>
+          s.hasStartedByMonth(month, year) &&
+          s.isMonthInContract(month, year, pricing)
       );
       const eligibleIds = new Set(eligible.map((s) => s.id));
 
@@ -40,10 +54,10 @@ export class EnsureMonthlyPaymentRecordsUseCase {
       for (const student of eligible) {
         if (existingStudentIds.has(student.id)) continue;
 
-        const dueDate = student.dueDateInMonth(month, year);
+        const dueDate = student.dueDateInMonth(month, year, pricing);
         if (!dueDate) continue;
 
-        const installment = student.installmentInfo(month, year);
+        const installment = student.installmentInfo(month, year, pricing);
         const result = MonthlyPayment.create({
           id: crypto.randomUUID(),
           studentId: student.id,

@@ -105,7 +105,8 @@ export interface DocumentOptions {
 export function openPayments(
   payments: MonthlyPaymentProps[],
   today: CivilDate,
-  student?: StudentProps
+  student?: StudentProps,
+  pricing?: PricingSettings | null
 ): MonthlyPaymentProps[] {
   return payments
     .filter(
@@ -119,7 +120,8 @@ export function openPayments(
               student,
               student.supportStartDate,
               payment.month,
-              payment.year
+              payment.year,
+              pricing
             )))
     )
     .sort(
@@ -201,7 +203,29 @@ function durationText(months: ContractDurationMonths): string {
 }
 
 function infoOf(ctx: DocumentContext): ContractInfo {
-  return contractInfoOf(ctx.student, ctx.student.supportStartDate, ctx.today);
+  // O calendário letivo segue a configuração atual da escola:
+  // editar o fim das aulas reflete no documento sem editar o aluno.
+  return contractInfoOf(
+    ctx.student,
+    ctx.student.supportStartDate,
+    ctx.today,
+    ctx.pricing
+  );
+}
+
+/** Substantivo da cobrança conforme o modo do contrato. */
+function chargeNouns(info: ContractInfo): {
+  singular: string;
+  plural: string;
+  capitalizedPlural: string;
+} {
+  return info.billingMode === "parcelas-semestre"
+    ? { singular: "parcela", plural: "parcelas", capitalizedPlural: "Parcelas" }
+    : {
+        singular: "mensalidade",
+        plural: "mensalidades",
+        capitalizedPlural: "Mensalidades",
+      };
 }
 
 function cityState(school: SchoolSettings | null): string {
@@ -325,7 +349,7 @@ function openPaymentsTable(
   ctx: DocumentContext,
   withFee: boolean
 ): DocumentTable {
-  const open = openPayments(ctx.payments, ctx.today, ctx.student);
+  const open = openPayments(ctx.payments, ctx.today, ctx.student, ctx.pricing);
   let totalCents = 0;
   const rows = open.map((payment) => {
     const { feeCents, dueCents } = feeAndDue(payment, ctx);
@@ -337,7 +361,8 @@ function openPaymentsTable(
             ctx.student,
             ctx.student.supportStartDate,
             payment.month,
-            payment.year
+            payment.year,
+            ctx.pricing
           );
     const base = [
       payment.kind === "acerto-rescisao"
@@ -356,9 +381,16 @@ function openPaymentsTable(
         ]
       : [...base, formatCents(dueCents)];
   });
+  const isInstallments = infoOf(ctx).billingMode === "parcelas-semestre";
   return {
     headers: withFee
-      ? ["Competência", "Vencimento", "Mensalidade", "Multa", "Valor atualizado"]
+      ? [
+          "Competência",
+          "Vencimento",
+          isInstallments ? "Parcela" : "Mensalidade",
+          "Multa",
+          "Valor atualizado",
+        ]
       : ["Competência", "Vencimento", "Valor atualizado"],
     rows,
     total: { label: "Total em aberto", value: formatCents(totalCents) },
@@ -388,7 +420,8 @@ function installmentScheduleTable(
         student,
         student.supportStartDate,
         month,
-        year
+        year,
+        ctx.pricing
       );
       const dueDate = dueDateForInstallment(
         period,
@@ -553,7 +586,7 @@ function vigencyParagraph(info: ContractInfo): string {
   const sentences: string[] = [];
   if (info.billingMode === "parcelas-semestre" && info.semester) {
     sentences.push(
-      `O presente contrato segue o calendário letivo do ${info.semester.name}: aulas de ${dateLong(info.semester.startDate)} a ${dateLong(info.semester.endDate)}, com início em ${dateLong(info.startDate)} e término em ${dateLong(info.semester.endDate)}, cobrado em ${installmentsLabel(info.installments ?? 0)} mensais conforme o cronograma de parcelas deste contrato.${info.semester.note ? ` ${info.semester.note}` : ""}`
+      `O presente contrato tem início em ${dateLong(info.startDate)}, com término no fim das aulas do semestre, em ${dateLong(info.semester.endDate)}, totalizando ${installmentsLabel(info.installments ?? 0)}. O contrato segue o calendário letivo do ${info.semester.name}: aulas de ${dateLong(info.semester.startDate)} a ${dateLong(info.semester.endDate)}, com as parcelas vencendo conforme o cronograma de parcelas deste contrato.${info.semester.note ? ` ${info.semester.note}` : ""}`
     );
   } else if (info.endDate) {
     sentences.push(
@@ -575,7 +608,7 @@ function vigencyParagraph(info: ContractInfo): string {
   }
   if (info.notStarted) {
     sentences.push(
-      "Trata-se de pré-matrícula: as aulas e as cobranças têm início na data de início acima, não havendo mensalidades devidas antes dela."
+      `Trata-se de pré-matrícula: as aulas e as cobranças têm início na data de início acima, não havendo ${chargeNouns(info).plural} devidas antes dela.`
     );
   }
   sentences.push(
@@ -652,7 +685,10 @@ function buildContrato(ctx: DocumentContext): DocumentModel {
         info.billingMode === "parcelas-semestre"
           ? "As parcelas são devidas mensalmente dentro do período letivo do semestre contratado, inclusive no mês final de aulas parciais, conforme o cronograma deste contrato."
           : "A mensalidade é devida por competência mensal, durante todo o período de vigência do contrato.",
-        lateFeeClause(ctx.lateFeeRule),
+        lateFeeClause(
+          ctx.lateFeeRule,
+          info.billingMode === "parcelas-semestre" ? "parcela" : "mensalidade"
+        ),
       ],
     },
     ...(pricingPlanSection(ctx) ? [pricingPlanSection(ctx)!] : []),
@@ -675,13 +711,13 @@ function buildContrato(ctx: DocumentContext): DocumentModel {
         "Ministrar as aulas de reforço nos dias e horários combinados, com acompanhamento do desempenho do aluno.",
         "Comunicar ao CONTRATANTE, pelos canais cadastrados, faltas, dificuldades observadas e alterações de horário.",
         "Zelar pela segurança e pelo bem-estar do aluno durante o período de atendimento.",
-        "Manter registro das mensalidades e emitir recibos dos pagamentos realizados.",
+        `Manter registro das ${chargeNouns(info).plural} e emitir recibos dos pagamentos realizados.`,
       ],
     },
     {
       heading: "6. Das obrigações do CONTRATANTE",
       items: [
-        "Efetuar o pagamento da mensalidade até o dia de vencimento de cada mês.",
+        `Efetuar o pagamento da ${chargeNouns(info).singular} até o dia de vencimento de cada mês.`,
         "Comunicar faltas, atrasos e alterações de dados de contato, endereço e saúde do aluno.",
         "Garantir a frequência do aluno às aulas e o acompanhamento das atividades propostas.",
         "Autorizar, por escrito, as pessoas que podem retirar o aluno ao término das aulas.",
@@ -690,7 +726,9 @@ function buildContrato(ctx: DocumentContext): DocumentModel {
     {
       heading: "7. Da rescisão",
       paragraphs: [
-        "O presente contrato poderá ser rescindido por qualquer das partes, mediante aviso prévio mínimo de 15 (quinze) dias. A rescisão não exonera o CONTRATANTE do pagamento das mensalidades referentes às competências até o mês da rescisão, inclusive, bem como de eventuais valores pendentes. No cancelamento antecipado, o período efetivamente utilizado será recalculado conforme a tabela de preços do plano contratado constante neste contrato (seção \"Plano contratado\"), apurando-se a mensalidade correspondente à duração efetivamente utilizada; a diferença em relação ao valor contratado será cobrada como acerto de rescisão.",
+        info.billingMode === "parcelas-semestre"
+          ? "O presente contrato poderá ser rescindido por qualquer das partes, mediante aviso prévio mínimo de 15 (quinze) dias. A rescisão não exonera o CONTRATANTE do pagamento das parcelas referentes aos meses até o mês da rescisão, inclusive, bem como de eventuais valores pendentes. No cancelamento antecipado, o período efetivamente utilizado será recalculado conforme a tabela de preços do plano contratado constante neste contrato (seção \"Plano contratado\"), apurando-se o valor da parcela correspondente ao período efetivamente utilizado; a diferença em relação ao valor contratado será cobrada como acerto de rescisão."
+          : "O presente contrato poderá ser rescindido por qualquer das partes, mediante aviso prévio mínimo de 15 (quinze) dias. A rescisão não exonera o CONTRATANTE do pagamento das mensalidades referentes às competências até o mês da rescisão, inclusive, bem como de eventuais valores pendentes. No cancelamento antecipado, o período efetivamente utilizado será recalculado conforme a tabela de preços do plano contratado constante neste contrato (seção \"Plano contratado\"), apurando-se a mensalidade correspondente à duração efetivamente utilizada; a diferença em relação ao valor contratado será cobrada como acerto de rescisão.",
       ],
     },
     {
@@ -957,17 +995,24 @@ function buildRenovacao(ctx: DocumentContext): DocumentModel {
   const student = ctx.student;
   const lastRenewal = info.renewals[info.renewals.length - 1];
 
+  const isInstallments = info.billingMode === "parcelas-semestre";
   const renewalSection: DocumentSection = lastRenewal
     ? {
         heading: "Renovação registrada",
         paragraphs: [
-          `As partes registram a renovação do contrato acima identificado, realizada em ${dateLong(lastRenewal.renewedAt)}, com acréscimo de ${durationText(lastRenewal.durationMonths)}.`,
+          isInstallments
+            ? `As partes registram a renovação do contrato acima identificado, realizada em ${dateLong(lastRenewal.renewedAt)}, com o novo período de ${installmentsLabel(lastRenewal.installments ?? lastRenewal.durationMonths ?? 0)}${lastRenewal.semester ? ` no calendário letivo do ${lastRenewal.semester.name} (aulas de ${dateLong(lastRenewal.semester.startDate)} a ${dateLong(lastRenewal.semester.endDate)})` : ""}.`
+            : `As partes registram a renovação do contrato acima identificado, realizada em ${dateLong(lastRenewal.renewedAt)}, com acréscimo de ${durationText(lastRenewal.durationMonths)}.`,
         ],
         fields: [
           { label: "Data da renovação", value: dateShort(lastRenewal.renewedAt) },
           {
-            label: "Período acrescentado",
-            value: capitalize(durationText(lastRenewal.durationMonths)),
+            label: isInstallments ? "Parcelas do novo período" : "Período acrescentado",
+            value: isInstallments
+              ? installmentsLabel(
+                  lastRenewal.installments ?? lastRenewal.durationMonths ?? 0
+                )
+              : capitalize(durationText(lastRenewal.durationMonths)),
           },
           {
             label: "Término anterior",
@@ -996,7 +1041,12 @@ function buildRenovacao(ctx: DocumentContext): DocumentModel {
       fields: [
         { label: "Aluno(a)", value: fill(student.name) },
         { label: "Início do contrato", value: dateShort(info.startDate) },
-        { label: "Duração inicial", value: capitalize(durationText(info.durationMonths)) },
+        {
+          label: isInstallments ? "Parcelas do período" : "Duração inicial",
+          value: isInstallments
+            ? installmentsLabel(info.installments ?? 0)
+            : capitalize(durationText(info.durationMonths)),
+        },
         {
           label: "Término atual",
           value: info.endDate ? dateShort(info.endDate) : "Prazo indeterminado",
@@ -1006,9 +1056,12 @@ function buildRenovacao(ctx: DocumentContext): DocumentModel {
     },
     renewalSection,
     {
-      heading: "Mensalidade vigente",
+      heading: isInstallments ? "Parcela vigente" : "Mensalidade vigente",
       fields: [
-        { label: "Mensalidade", value: moneyAndWords(student.monthlyPaymentCents) },
+        {
+          label: isInstallments ? "Valor da parcela" : "Mensalidade",
+          value: moneyAndWords(student.monthlyPaymentCents),
+        },
         { label: "Dia de vencimento", value: `Dia ${student.paymentDay} de cada mês` },
       ],
       paragraphs: [
@@ -1035,7 +1088,8 @@ function buildNotificacaoInadimplencia(
   options: DocumentOptions
 ): DocumentModel {
   const student = ctx.student;
-  const open = openPayments(ctx.payments, ctx.today, ctx.student);
+  const nouns = chargeNouns(infoOf(ctx));
+  const open = openPayments(ctx.payments, ctx.today, ctx.student, ctx.pricing);
   const contactSection: DocumentSection = {
     heading: "Contato para regularização",
     fields: [
@@ -1049,7 +1103,7 @@ function buildNotificacaoInadimplencia(
     sections = [
       {
         paragraphs: [
-          `Prezado(a) ${fill(student.guardianName)}, responsável pelo(a) aluno(a) ${fill(student.name)}: na data de emissão deste documento, não há mensalidades em aberto referentes ao aluno em nosso controle financeiro.`,
+          `Prezado(a) ${fill(student.guardianName)}, responsável pelo(a) aluno(a) ${fill(student.name)}: na data de emissão deste documento, não há ${nouns.plural} em aberto referentes ao aluno em nosso controle financeiro.`,
           "Agradecemos a pontualidade e permanecemos à disposição para qualquer esclarecimento.",
         ],
       },
@@ -1067,16 +1121,16 @@ function buildNotificacaoInadimplencia(
     sections = [
       {
         paragraphs: [
-          `Prezado(a) ${fill(student.guardianName)}, responsável pelo(a) aluno(a) ${fill(student.name)}: em nosso controle financeiro constam em aberto as mensalidades relacionadas abaixo. Solicitamos, respeitosamente, a regularização dos valores, a fim de manter a continuidade do atendimento.`,
+          `Prezado(a) ${fill(student.guardianName)}, responsável pelo(a) aluno(a) ${fill(student.name)}: em nosso controle financeiro constam em aberto as ${nouns.plural} relacionadas abaixo. Solicitamos, respeitosamente, a regularização dos valores, a fim de manter a continuidade do atendimento.`,
         ],
       },
       {
-        heading: "Mensalidades em aberto",
+        heading: `${nouns.capitalizedPlural} em aberto`,
         table: openPaymentsTable(ctx, true),
       },
       {
         paragraphs: [
-          `Conforme o contrato de prestação de serviços, sobre as mensalidades pagas após o vencimento incide ${describeLateFee(ctx.lateFeeRule)}. Os valores atualizados acima já consideram a multa aplicável até a data de emissão desta notificação.`,
+          `Conforme o contrato de prestação de serviços, sobre as ${nouns.plural} pagas após o vencimento incide ${describeLateFee(ctx.lateFeeRule, nouns.singular === "parcela" ? "parcela" : "mensalidade")}. Os valores atualizados acima já consideram a multa aplicável até a data de emissão desta notificação.`,
           `Solicitamos que a regularização seja realizada no prazo de ${deadlineDays} dias, contados da emissão desta notificação, ou seja, até ${dateLong(deadlineDate)}. Caso haja qualquer divergência nos valores, pedimos que entre em contato para conferência.`,
         ],
       },
@@ -1255,25 +1309,26 @@ function buildRescisao(
   const student = ctx.student;
   const terminationDate = options.terminationDate ?? info.terminatedAt ?? ctx.today;
   const reason = options.terminationReason ?? info.terminationReason;
-  const open = openPayments(ctx.payments, ctx.today, ctx.student);
+  const open = openPayments(ctx.payments, ctx.today, ctx.student, ctx.pricing);
   const termParts = parseCivilDate(terminationDate);
   const termCompetence = termParts
     ? competenceLabel(termParts.month, termParts.year)
     : GAP;
 
+  const nouns = chargeNouns(info);
   const financialSection: DocumentSection =
     open.length > 0
       ? {
           heading: "Situação financeira",
           paragraphs: [
-            "Na data da rescisão, constam em aberto as seguintes mensalidades, que permanecem devidas:",
+            `Na data da rescisão, constam em aberto as seguintes ${nouns.plural}, que permanecem devidas:`,
           ],
           table: openPaymentsTable(ctx, false),
         }
       : {
           heading: "Situação financeira",
           paragraphs: [
-            "Não constam mensalidades em aberto no controle financeiro referentes ao aluno. As partes declaram quitadas as obrigações financeiras decorrentes do contrato até a data da rescisão.",
+            `Não constam ${nouns.plural} em aberto no controle financeiro referentes ao aluno. As partes declaram quitadas as obrigações financeiras decorrentes do contrato até a data da rescisão.`,
           ],
         };
 
@@ -1306,7 +1361,7 @@ function buildRescisao(
     {
       heading: "Efeitos",
       paragraphs: [
-        `A cobrança de mensalidades encerra-se no mês da rescisão (${termCompetence}), não sendo devidas mensalidades de competências posteriores. Permanecem devidos apenas os valores referentes às competências até o mês da rescisão, inclusive.`,
+        `A cobrança de ${nouns.plural} encerra-se no mês da rescisão (${termCompetence}), não sendo devidas ${nouns.plural} de competências posteriores. Permanecem devidos apenas os valores referentes às competências até o mês da rescisão, inclusive.`,
       ],
     },
   ];
@@ -1354,7 +1409,8 @@ function buildRecibo(
           student,
           student.supportStartDate,
           selected.month,
-          selected.year
+          selected.year,
+          ctx.pricing
         );
     const installmentText =
       selected.installmentIndex && selected.installmentTotal

@@ -83,6 +83,11 @@ export interface ContractClause {
   body: string;
 }
 
+/** Leitura da configuração de preços de um dono (cliente ou servidor). */
+export interface PricingSettingsReader {
+  findPricingSettings(userId: string): Promise<PricingSettings>;
+}
+
 export interface PricingSettings {
   userId: string;
   /** Modo de cobrança da escola (padrão: mensalidades). */

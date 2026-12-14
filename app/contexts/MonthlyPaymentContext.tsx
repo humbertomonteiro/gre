@@ -205,9 +205,10 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
         viewYear,
         now,
         lateFeeConfig,
-        onTimeDiscountCents
+        onTimeDiscountCents,
+        pricingSettings
       ),
-    [students, records, viewMonth, viewYear, now, lateFeeConfig, onTimeDiscountCents]
+    [students, records, viewMonth, viewYear, now, lateFeeConfig, onTimeDiscountCents, pricingSettings]
 
   );
 
@@ -219,9 +220,10 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
         allRecords,
         now,
         lateFeeConfig,
-        onTimeDiscountCents
+        onTimeDiscountCents,
+        pricingSettings
       ),
-    [students, allRecords, now, lateFeeConfig, onTimeDiscountCents]
+    [students, allRecords, now, lateFeeConfig, onTimeDiscountCents, pricingSettings]
   );
 
   // ── configurações financeiras (multa + cancelamento) ─────────────────────
@@ -319,7 +321,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     if (!student.hasStartedByMonth(viewMonth, viewYear)) {
       return { error: NOT_STARTED_ERROR };
     }
-    if (!student.isMonthInContract(viewMonth, viewYear)) {
+    if (!student.isMonthInContract(viewMonth, viewYear, pricingSettings)) {
       return {
         error:
           "Este mês está fora do período do contrato do aluno. Renove o contrato para voltar a cobrar.",
@@ -330,7 +332,8 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
       records.find((r) => r.studentId === student.id && !r.isSettlementCharge) ??
       null;
     const dueDate =
-      existingRecord?.dueDate ?? student.dueDateInMonth(viewMonth, viewYear)!;
+      existingRecord?.dueDate ??
+      student.dueDateInMonth(viewMonth, viewYear, pricingSettings)!;
     const expectedValueCents =
       existingRecord?.expectedValueCents ?? student.monthlyPaymentCents;
     // Descontos promocionais reduzem a parcela primeiro; o
@@ -349,7 +352,11 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
       paidAtDate,
       onTimeDiscountCents
     );
-    const installment = student.installmentInfo(viewMonth, viewYear);
+    const installment = student.installmentInfo(
+      viewMonth,
+      viewYear,
+      pricingSettings
+    );
 
     const props: MonthlyPaymentProps = existingRecord
       ? {
@@ -479,7 +486,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
     if (!student.hasStartedByMonth(viewMonth, viewYear)) {
       return { error: NOT_STARTED_ERROR };
     }
-    if (!student.isMonthInContract(viewMonth, viewYear)) {
+    if (!student.isMonthInContract(viewMonth, viewYear, pricingSettings)) {
       return { error: "Este mês está fora do período do contrato do aluno." };
     }
 
@@ -491,7 +498,7 @@ export function MonthlyPaymentProvider({ children }: { children: ReactNode }) {
       });
     }
 
-    const dueDate = student.dueDateInMonth(viewMonth, viewYear)!;
+    const dueDate = student.dueDateInMonth(viewMonth, viewYear, pricingSettings)!;
     const props: MonthlyPaymentProps = {
       id: crypto.randomUUID(),
       studentId: student.id,
