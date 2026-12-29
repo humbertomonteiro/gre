@@ -272,6 +272,9 @@ export class Student {
       typeof props.educationLevel === "string" && props.educationLevel.trim()
         ? props.educationLevel.trim().slice(0, 80)
         : null;
+    normalized.contractGuardians = Student.normalizeContractGuardians(
+      props.contractGuardians
+    );
 
     // Sem chaves `undefined`: o Firestore (Admin SDK) rejeita a escrita.
     for (const key of Object.keys(normalized) as Array<keyof StudentProps>) {
@@ -291,6 +294,7 @@ export class Student {
       this.validateDates();
       this.validateHealthProfile();
       this.validateGuardian();
+      this.validateContractGuardians();
       this.validateGuardianEmail();
       this.validateGuardianEmailConsent();
       this.validateWhatsappConsent();
@@ -456,6 +460,42 @@ export class Student {
         "guardianName",
         "O nome do responsável deve ter pelo menos 2 caracteres."
       );
+  }
+
+  private static normalizeContractGuardians(
+    input: StudentProps["contractGuardians"]
+  ): StudentProps["contractGuardians"] {
+    if (!input || typeof input !== "object") return null;
+    const one = (value: unknown) => {
+      if (!value || typeof value !== "object") return null;
+      const data = value as Record<string, unknown>;
+      const name = typeof data.name === "string" ? data.name.trim().slice(0, 160) : "";
+      const phone = typeof data.phone === "string" ? data.phone.trim().slice(0, 30) : "";
+      return name || phone ? { name, phone } : null;
+    };
+    const mother = one(input.mother);
+    const father = one(input.father);
+    return mother || father ? { mother, father } : null;
+  }
+
+  private validateContractGuardians(): void {
+    const guardians = this.props.contractGuardians;
+    if (!guardians) return;
+    for (const [role, label] of [["mother", "mãe"], ["father", "pai"]] as const) {
+      const guardian = guardians[role];
+      if (!guardian) continue;
+      if (guardian.name.trim().length < 2)
+        throw new StudentError(
+          "contractGuardians",
+          `Informe o nome completo d${label === "mãe" ? "a" : "o"} ${label} para assinatura.`
+        );
+      const digits = guardian.phone.replace(/\D/g, "");
+      if (digits.length < 10 || digits.length > 13)
+        throw new StudentError(
+          "contractGuardians",
+          `Informe um WhatsApp válido d${label === "mãe" ? "a" : "o"} ${label}.`
+        );
+    }
   }
 
   /** E-mail do responsável é opcional; quando informado, o formato é validado. */
@@ -849,6 +889,9 @@ export class Student {
   }
   get phone() {
     return this.props.phone;
+  }
+  get contractGuardians() {
+    return this.props.contractGuardians ?? null;
   }
   get guardianEmail() {
     return this.props.guardianEmail;

@@ -1,4 +1,5 @@
 import {
+  WhatsAppDocumentMessage,
   WhatsAppMessage,
   WhatsAppProvider,
   WhatsAppSendResult,
@@ -148,6 +149,93 @@ export class MetaWhatsAppProvider implements WhatsAppProvider {
       }`
     );
     return { success: true, messageId };
+  }
+
+  /**
+   * Envia PDF como documento: primeiro upload de mídia na Meta,
+   * depois mensagem `document` com o media id. Nenhum link público
+   * do contrato é criado. Fora da janela de 24h a Meta pode recusar
+   * mensagem livre; quem chama registra a falha e oferece o
+   * compartilhamento manual, sem fingir envio.
+   */
+  async sendDocument(
+    message: WhatsAppDocumentMessage
+  ): Promise<WhatsAppSendResult> {
+    const to = message.to.replace(/\D/g, "");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const form = new FormData();
+      form.set("messaging_product", "whatsapp");
+      form.set(
+        "file",
+        new Blob([new Uint8Array(message.pdf)], { type: "application/pdf" }),
+        message.filename
+      );
+      const upload = await this.fetchFn(
+        `${this.baseUrl}/${this.apiVersion}/${this.phoneNumberId}/media`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${this.accessToken}` },
+          body: form,
+          signal: controller.signal,
+        }
+      );
+      if (!upload.ok) {
+        const detail = await this.readErrorDetail(upload);
+        return { success: false, error: `meta-api: ${detail}` };
+      }
+      const uploaded = (await upload.json().catch(() => null)) as {
+        id?: string;
+      } | null;
+      if (!uploaded?.id) {
+        return { success: false, error: "meta-api: upload sem media id" };
+      }
+      const response = await this.fetchFn(
+        `${this.baseUrl}/${this.apiVersion}/${this.phoneNumberId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${this.accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            messaging_product: "whatsapp",
+            recipient_type: "individual",
+            to,
+            type: "document",
+            document: {
+              id: uploaded.id,
+              filename: message.filename,
+              caption: message.caption.slice(0, 1024),
+            },
+          }),
+          signal: controller.signal,
+        }
+      );
+      if (!response.ok) {
+        const detail = await this.readErrorDetail(response);
+        console.error(
+          `[WhatsApp:meta] documento recusado para ${maskPhone(to)} (HTTP ${response.status}): ${detail}`
+        );
+        return { success: false, error: `meta-api: ${detail}` };
+      }
+      const body = (await response
+        .json()
+        .catch(() => null)) as MetaSuccessBody | null;
+      return { success: true, messageId: body?.messages?.[0]?.id };
+    } catch (error) {
+      const timedOut =
+        error instanceof Error && error.name === "AbortError";
+      return {
+        success: false,
+        error: timedOut
+          ? "meta-api: timeout ao enviar documento"
+          : "meta-api: falha de conexão ao enviar documento",
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async readErrorDetail(response: Response): Promise<string> {

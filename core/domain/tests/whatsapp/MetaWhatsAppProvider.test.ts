@@ -188,4 +188,29 @@ describe("MetaWhatsAppProvider", () => {
     const [url] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("http://127.0.0.1:9999/v22.0/999/messages");
   });
+
+  it("envia PDF como documento com upload de mídia, sem link público", async () => {
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { id: "media-1" }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, { messages: [{ id: "wamid.DOC" }] })
+      );
+    const provider = makeProvider(fetchFn);
+    const result = await provider.sendDocument({
+      to: "5511999999999",
+      filename: "contrato.pdf",
+      caption: "Resumo do contrato",
+      pdf: Buffer.from("%PDF-teste"),
+    });
+    expect(result).toEqual({ success: true, messageId: "wamid.DOC" });
+    expect(fetchFn.mock.calls[0][0]).toContain("/media");
+    const payload = JSON.parse(fetchFn.mock.calls[1][1].body as string);
+    expect(payload.type).toBe("document");
+    expect(payload.document).toEqual({
+      id: "media-1",
+      filename: "contrato.pdf",
+      caption: "Resumo do contrato",
+    });
+  });
 });

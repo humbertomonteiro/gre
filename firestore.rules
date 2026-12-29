@@ -147,6 +147,23 @@ service cloud.firestore {
             && data.contractInstallments <= 24))
         && (!('contractEntryKind' in data)
           || data.contractEntryKind in ['entrante', 'antigo'])
+        && (!('contractGuardians' in data)
+          || data.contractGuardians == null
+          || (data.contractGuardians is map
+            && (!('mother' in data.contractGuardians)
+              || data.contractGuardians.mother == null
+              || (data.contractGuardians.mother is map
+                && data.contractGuardians.mother.name is string
+                && data.contractGuardians.mother.name.size() <= 160
+                && data.contractGuardians.mother.phone is string
+                && data.contractGuardians.mother.phone.size() <= 30))
+            && (!('father' in data.contractGuardians)
+              || data.contractGuardians.father == null
+              || (data.contractGuardians.father is map
+                && data.contractGuardians.father.name is string
+                && data.contractGuardians.father.name.size() <= 160
+                && data.contractGuardians.father.phone is string
+                && data.contractGuardians.father.phone.size() <= 30))))
         && (!('promotionalDiscounts' in data)
           || (data.promotionalDiscounts is list
             && data.promotionalDiscounts.size() <= 20));
@@ -352,6 +369,21 @@ service cloud.firestore {
     }
 
     match /portalRateLimits/{docId} {
+      allow read, write: if false;
+    }
+
+    // Assinatura de contrato: envelopes, arquivos (fallback privado)
+    // e limites públicos vivem só no servidor (Admin SDK). Token puro
+    // nunca é gravado; download da escola passa por rota autenticada.
+    match /contractSignatureEnvelopes/{docId} {
+      allow read, write: if false;
+    }
+
+    match /contractSignatureFiles/{docId} {
+      allow read, write: if false;
+    }
+
+    match /contractSignatureRateLimits/{docId} {
       allow read, write: if false;
     }
 
