@@ -1,0 +1,16 @@
+rules_version = '2';
+
+// Contratos assinados e imagens de assinatura são privados.
+// Somente o servidor (Admin SDK) lê/escreve; nenhum cliente acessa
+// direto, nem o professor logado. Download passa por rota autenticada
+// da escola ou link de cópia com token e expiração.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /contract-signatures/{allPaths=**} {
+      allow read, write: if false;
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -141,6 +141,34 @@ campos `wabaId`, `phoneNumberId`, `templateNames`, `enabled`) — sem
 documento, valem as variáveis de ambiente. O token nunca fica no
 Firestore: ele vive só nas variáveis de ambiente do servidor.
 
+### Assinatura eletrônica do contrato
+
+Na aba **Contrato** do aluno, mãe e pai têm status separados
+(não enviado, link gerado, enviado, visualizado e assinado). Cada envio
+cria um link único de 14 dias, sem login; o servidor guarda só o hash do
+token, o snapshot imutável do contrato, a versão e o hash do conteúdo.
+Alterar o contrato depois de assinado não muda o documento assinado:
+a tela avisa e um novo envio cria outra versão/link.
+
+O responsável rola até o fim, marca “Li e concordo”, informa o nome
+completo e desenha a assinatura no celular. O PDF final guarda imagem,
+nome, data/hora de Fortaleza, versão e hash. Assinatura e PDF ficam em
+Storage privado (ou, sem bucket configurado, em coleção privada do
+Firestore) e só saem por download autenticado da escola ou pelo link
+temporário de cópia do responsável. Publique `firestore.rules` e
+`storage.rules` junto do deploy.
+
+Sem API oficial ativa/consentimento aplicável, o sistema prepara a
+mensagem e abre o compartilhamento do WhatsApp para a escola enviar;
+ele só marca “enviado” depois dessa abertura. Com Meta ativa e
+consentimento do responsável principal, a cópia pode sair como PDF.
+Templates opcionais: `CONTRACT_SIGNATURE_WHATSAPP_TEMPLATE` e
+`CONTRACT_COPY_WHATSAPP_TEMPLATE` (parâmetros: responsável, aluno, link).
+
+É uma assinatura eletrônica simples com trilha de auditoria, não uma
+assinatura ICP-Brasil; o texto e o fluxo devem passar por revisão
+jurídica/LGPD antes do uso comercial amplo.
+
 ## Scripts
 
 | Script | O que faz |

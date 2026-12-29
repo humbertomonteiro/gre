@@ -1033,3 +1033,49 @@ describe("parcelas do semestre e descontos promocionais", () => {
     );
   });
 });
+
+describe("assinatura de contrato", () => {
+  it("coleções de assinatura são somente do servidor", async () => {
+    for (const collectionName of [
+      "contractSignatureEnvelopes",
+      "contractSignatureFiles",
+      "contractSignatureRateLimits",
+    ]) {
+      await seedDoc(collectionName, "doc-1", OWNER);
+      await assertFails(getDoc(doc(ownerDb(), collectionName, "doc-1")));
+      await assertFails(
+        setDoc(doc(ownerDb(), collectionName, "doc-2"), { userId: OWNER })
+      );
+      await assertFails(getDoc(doc(anonDb(), collectionName, "doc-1")));
+    }
+  });
+
+  it("aluno aceita mãe/pai de assinatura com nome e telefone limitados", async () => {
+    const db = ownerDb();
+    await assertSucceeds(
+      setDoc(doc(db, "students", "aluno-assinatura"), {
+        userId: OWNER,
+        name: "João Silva",
+        monthlyPaymentCents: 14000,
+        birthDate: "2015-06-10",
+        supportStartDate: "2027-01-18",
+        contractGuardians: {
+          mother: { name: "Maria Silva", phone: "85988887777" },
+          father: { name: "José Silva", phone: "85977776666" },
+        },
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "students", "aluno-assinatura-invalida"), {
+        userId: OWNER,
+        name: "João Silva",
+        monthlyPaymentCents: 14000,
+        birthDate: "2015-06-10",
+        supportStartDate: "2027-01-18",
+        contractGuardians: {
+          mother: { name: "Maria Silva", phone: "x".repeat(31) },
+        },
+      })
+    );
+  });
+});

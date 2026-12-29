@@ -27,6 +27,15 @@ export interface WhatsAppSendResult {
   messageId?: string;
 }
 
+export interface WhatsAppDocumentMessage {
+  to: string;
+  filename: string;
+  caption: string;
+  /** Bytes do PDF; o provedor oficial faz upload de mídia, sem link público. */
+  pdf: Buffer;
+}
+
 export interface WhatsAppProvider {
   sendMessage(message: WhatsAppMessage): Promise<WhatsAppSendResult>;
+  sendDocument?(message: WhatsAppDocumentMessage): Promise<WhatsAppSendResult>;
 }

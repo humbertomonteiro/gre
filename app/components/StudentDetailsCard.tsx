@@ -43,6 +43,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Modal from "./ui/Modal";
 import PortalAccessSection from "./PortalAccessSection";
+import ContractSignatureSection from "./contractSignature/ContractSignatureSection";
 import FormField, { inputClassName } from "./ui/FormField";
 import SubmitButton from "./ui/SubmitButton";
 import { ListSkeleton } from "./feedback/Skeleton";
@@ -2412,6 +2413,11 @@ export default function StudentDetailsCard({
                         : "A cobrança mensal só existe dentro do período do contrato. Meses fora do período não geram mensalidade nem atraso."}
                     </p>
                   </div>
+
+                  <ContractSignatureSection
+                    studentId={student.id}
+                    studentName={student.name}
+                  />
 
                   {contract.billingMode === "parcelas-semestre" &&
                     contract.periods.length > 0 && (

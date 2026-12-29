@@ -93,6 +93,17 @@ export interface GuardianDataConsent {
   policyVersion?: string;
 }
 
+/** Responsável que pode assinar o contrato (mãe/pai, separados). */
+export interface ContractGuardian {
+  name: string;
+  phone: string;
+}
+
+export interface ContractGuardians {
+  mother?: ContractGuardian | null;
+  father?: ContractGuardian | null;
+}
+
 export interface StudentProps {
   id: string;
   userId: string;
@@ -105,6 +116,8 @@ export interface StudentProps {
   schoolName: string;
   guardianName: string;
   phone: string;
+  /** Mãe/pai para assinatura do contrato. Ausente em alunos antigos. */
+  contractGuardians?: ContractGuardians | null;
   /** E-mail do responsável para avisos/cobranças. Opcional. */
   guardianEmail?: string | null;
   /** Consentimento do responsável para receber e-mails. Ausente = não enviar. */
@@ -181,6 +194,7 @@ export interface CreateStudentDTO {
   schoolName: string;
   guardianName: string;
   phone: string;
+  contractGuardians?: ContractGuardians | null;
   /** Mensalidade em centavos inteiros. */
   monthlyPaymentCents: number;
   /** @deprecated Mensalidade legada em reais decimais (transição). */

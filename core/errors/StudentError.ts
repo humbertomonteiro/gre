@@ -12,6 +12,7 @@ export type StudentErrorFild =
   | "supportStartDate"
   | "healthProfile"
   | "guardianName"
+  | "contractGuardians"
   | "schoolName"
   | "address"
   | "cognitiveDifficulty"
