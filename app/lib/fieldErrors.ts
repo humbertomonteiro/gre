@@ -5,6 +5,10 @@ import {
   isCivilDate,
   todayCivil,
 } from "@/core/application/dates/civilDate";
+import {
+  RegistrationDiscountValues,
+  registrationDiscountErrors,
+} from "./registrationDiscount";
 
 /**
  * Erros de validação por campo: mapeamento dos erros de domínio para
@@ -119,6 +123,8 @@ export interface StudentFormValues {
   paymentDay: string;
   supportStartDate: string;
   dataConsent: boolean;
+  /** Desconto opcional do cadastro (R$ inteiro ou percentual). */
+  discount?: RegistrationDiscountValues;
 }
 
 export const STUDENT_FORM_ORDER = [
@@ -131,6 +137,8 @@ export const STUDENT_FORM_ORDER = [
   "guardianEmail",
   "classId",
   "monthlyPayment",
+  "discountValue",
+  "discountDescription",
   "paymentDay",
   "supportStartDate",
   "dataConsent",
@@ -191,6 +199,13 @@ export function validateStudentForm(values: StudentFormValues): FieldErrors {
   const paymentCents = parseMoneyInput(values.monthlyPayment);
   if (paymentCents === null || paymentCents <= 0) {
     errors.monthlyPayment = "Informe uma mensalidade maior que zero.";
+  }
+
+  if (values.discount) {
+    Object.assign(
+      errors,
+      registrationDiscountErrors(values.discount, paymentCents)
+    );
   }
 
   const day = Number.parseInt(values.paymentDay, 10);

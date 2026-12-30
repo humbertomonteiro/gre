@@ -37,9 +37,16 @@ import {
 } from "@/app/lib/fieldErrors";
 import { friendlyErrorMessage } from "@/app/lib/friendlyError";
 import {
+  formatCents,
   formatCentsInput,
   parseMoneyInput,
 } from "@/core/application/money/money";
+import {
+  RegistrationDiscountKind,
+  RegistrationDiscountScope,
+  buildRegistrationDiscount,
+  registrationDiscountPreview,
+} from "@/app/lib/registrationDiscount";
 import { usePricingSettings } from "@/app/contexts/PricingSettingsContext";
 import PricingPlanFields, {
   installmentPlanSuggestion,
@@ -83,6 +90,10 @@ export default function NewStudentPage() {
     contractStartDate: todayCivil(),
     address: "",
     cognitiveDifficulty: "",
+    discountKind: "none" as RegistrationDiscountKind,
+    discountValue: "",
+    discountDescription: "",
+    discountScope: "all" as RegistrationDiscountScope,
   });
 
   const [whatsappConsent, setWhatsappConsent] = useState(false);
@@ -176,6 +187,12 @@ export default function NewStudentPage() {
     const errors = validateStudentForm({
       ...formData,
       dataConsent,
+      discount: {
+        discountKind: formData.discountKind,
+        discountValue: formData.discountValue,
+        discountDescription: formData.discountDescription,
+        discountScope: formData.discountScope,
+      },
     });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -281,6 +298,29 @@ export default function NewStudentPage() {
           : formData.contractStartDate || formData.supportStartDate,
         address: formData.address || null,
         cognitiveDifficulty: formData.cognitiveDifficulty || null,
+        promotionalDiscounts: (() => {
+          const firstDate = parseCivilDate(
+            isInstallments
+              ? periodStartFor(
+                  formData.supportStartDate,
+                  formData.contractSemester
+                )
+              : formData.contractStartDate || formData.supportStartDate
+          );
+          const discount = buildRegistrationDiscount(
+            {
+              discountKind: formData.discountKind,
+              discountValue: formData.discountValue,
+              discountDescription: formData.discountDescription,
+              discountScope: formData.discountScope,
+            },
+            crypto.randomUUID(),
+            firstDate
+              ? { month: firstDate.month, year: firstDate.year }
+              : { month: 1, year: 2000 }
+          );
+          return discount ? [discount] : [];
+        })(),
       });
 
       if (result.error) {
@@ -322,6 +362,16 @@ export default function NewStudentPage() {
   const handleConsentChange = (checked: boolean) => {
     setFormData((prev) => ({ ...prev, guardianEmailConsent: checked }));
   };
+
+  const discountPreview = registrationDiscountPreview(
+    {
+      discountKind: formData.discountKind,
+      discountValue: formData.discountValue,
+      discountDescription: formData.discountDescription,
+      discountScope: formData.discountScope,
+    },
+    parseMoneyInput(formData.monthlyPayment)
+  );
 
   return (
     <div className="p-6">
@@ -809,6 +859,160 @@ export default function NewStudentPage() {
                   );
                 }}
               />
+
+              {/* Desconto opcional do cadastro */}
+              <div className="md:col-span-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="text-sm font-semibold text-slate-800">
+                  Desconto (opcional)
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Reduz a parcela antes do desconto de pontualidade.
+                  Parcela já paga nunca é recalculada.
+                </p>
+                <div
+                  className="mt-3 grid grid-cols-3 gap-2"
+                  role="group"
+                  aria-label="Tipo de desconto"
+                >
+                  {(
+                    [
+                      ["none", "Sem desconto"],
+                      ["fixed", "Valor em R$"],
+                      ["percent", "Percentual"],
+                    ] as Array<[RegistrationDiscountKind, string]>
+                  ).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      aria-pressed={formData.discountKind === kind}
+                      disabled={isLoading}
+                      onClick={() => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          discountKind: kind,
+                          discountValue:
+                            prev.discountKind === kind
+                              ? prev.discountValue
+                              : "",
+                        }));
+                        clearFieldError("discountValue");
+                        clearFieldError("discountDescription");
+                      }}
+                      className={`min-h-11 rounded-lg border px-2 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
+                        formData.discountKind === kind
+                          ? "border-blue-600 bg-blue-600 text-white"
+                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {formData.discountKind !== "none" && (
+                  <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <FormField
+                      name="discountValue"
+                      label={
+                        formData.discountKind === "fixed"
+                          ? "Desconto por parcela (R$ inteiro)"
+                          : "Desconto por parcela (%)"
+                      }
+                      required
+                      error={fieldErrors.discountValue}
+                      hint={
+                        formData.discountKind === "fixed"
+                          ? "Ex.: 10 para descontar R$ 10,00 de cada parcela."
+                          : "Ex.: 10 para descontar 10% de cada parcela."
+                      }
+                    >
+                      <input
+                        type="text"
+                        inputMode={
+                          formData.discountKind === "fixed"
+                            ? "numeric"
+                            : "decimal"
+                        }
+                        value={formData.discountValue}
+                        onChange={(e) =>
+                          handleChange("discountValue", e.target.value)
+                        }
+                        placeholder={
+                          formData.discountKind === "fixed" ? "10" : "10"
+                        }
+                        className={inputClassName(
+                          Boolean(fieldErrors.discountValue)
+                        )}
+                        disabled={isLoading}
+                      />
+                    </FormField>
+
+                    <FormField
+                      name="discountScope"
+                      label="Aplicar em"
+                      required
+                    >
+                      <select
+                        value={formData.discountScope}
+                        onChange={(e) =>
+                          handleChange("discountScope", e.target.value)
+                        }
+                        className={inputClassName()}
+                        disabled={isLoading}
+                      >
+                        <option value="all">Todas as parcelas</option>
+                        <option value="first">Só a primeira parcela</option>
+                      </select>
+                    </FormField>
+
+                    <FormField
+                      name="discountDescription"
+                      label="Descrição breve"
+                      required
+                      error={fieldErrors.discountDescription}
+                      hint="Aparece no financeiro, no recibo e no contrato."
+                    >
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={formData.discountDescription}
+                        onChange={(e) =>
+                          handleChange("discountDescription", e.target.value)
+                        }
+                        placeholder="Ex.: promoção de matrícula"
+                        className={inputClassName(
+                          Boolean(fieldErrors.discountDescription)
+                        )}
+                        disabled={isLoading}
+                      />
+                    </FormField>
+
+                    {discountPreview &&
+                      parseMoneyInput(formData.monthlyPayment) !== null && (
+                        <p className="md:col-span-3 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-sm text-emerald-900">
+                          {isInstallments ? "Parcela" : "Mensalidade"} de{" "}
+                          <strong>
+                            {formatCents(
+                              parseMoneyInput(formData.monthlyPayment) ?? 0
+                            )}
+                          </strong>{" "}
+                          − desconto de{" "}
+                          <strong>
+                            {formatCents(discountPreview.discountCents)}
+                          </strong>{" "}
+                          ={" "}
+                          <strong>
+                            {formatCents(discountPreview.netCents)}
+                          </strong>
+                          {formData.discountScope === "all"
+                            ? " em cada parcela"
+                            : " na primeira parcela"}
+                          . A pontualidade entra depois, sobre esse valor.
+                        </p>
+                      )}
+                  </div>
+                )}
+              </div>
 
               {!isInstallments && (
               <FormField
